@@ -1,0 +1,25 @@
+{
+  "name": "youtube-shorts-generator",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev -w @youtube-short/web",
+    "dev:api": "npm run dev -w @youtube-short/api",
+    "dev:worker": "npm run dev -w @youtube-short/worker",
+    "dev": "npm run dev:api & npm run dev:worker & npm run dev:web",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present"
+  },
+  "devDependencies": {
+    "prisma": "^5.14.0"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.14.0"
+  }
+}

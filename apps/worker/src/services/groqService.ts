@@ -1,0 +1,219 @@
+import { Groq } from "groq-sdk";
+import pRetry from "p-retry";
+import fs from "fs";
+import { z } from "zod";
+import { config } from "../config";
+import { logger } from "../lib/logger";
+
+// Candidate Generation Schema
+export const CandidateClipItemSchema = z.object({
+  startTime: z.number(),
+  endTime: z.number(),
+  transcriptText: z.string(),
+  reasoning: z.string(),
+});
+export const CandidateGenerationOutputSchema = z.object({
+  candidates: z.array(CandidateClipItemSchema),
+});
+
+// Candidate Scoring Schema
+export const CandidateScoresSchema = z.object({
+  hookStrength: z.number().min(0).max(10),
+  retentionPotential: z.number().min(0).max(10),
+  standaloneContext: z.number().min(0).max(10),
+  informationDensity: z.number().min(0).max(10),
+  entertainmentValue: z.number().min(0).max(10),
+  emotionalImpact: z.number().min(0).max(10),
+  curiositySurprise: z.number().min(0).max(10),
+  clarity: z.number().min(0).max(10),
+  completeness: z.number().min(0).max(10),
+  overallScore: z.number().min(0).max(10),
+});
+
+// Metadata Generation Schema
+export const ClipMetadataOutputSchema = z.object({
+  title: z.string().max(100),
+  description: z.string().max(5000),
+  hashtags: z.array(z.string()),
+});
+
+export class GroqService {
+  private client: Groq;
+  private isMockMode: boolean;
+
+  constructor(apiKey = config.GROQ_API_KEY) {
+    this.isMockMode = apiKey.includes("mock") || apiKey === "";
+    this.client = new Groq({ apiKey });
+  }
+
+  /**
+   * Transcribe audio using Groq Whisper (whisper-large-v3-turbo)
+   */
+  public async transcribeAudio(audioPath: string): Promise<{
+    language: string;
+    text: string;
+    segments: Array<{
+      orderIndex: number;
+      startTime: number;
+      endTime: number;
+      text: string;
+      words?: Array<{ word: string; start: number; end: number }>;
+    }>;
+  }> {
+    if (this.isMockMode) {
+      logger.info("Using mock Groq Whisper transcription response");
+      return {
+        language: "en",
+        text: "Never gonna give you up, never gonna let you down. Never gonna run around and desert you.",
+        segments: [
+          {
+            orderIndex: 0,
+            startTime: 0.0,
+            endTime: 5.5,
+            text: "Never gonna give you up, never gonna let you down.",
+            words: [
+              { word: "Never", start: 0.0, end: 0.8 },
+              { word: "gonna", start: 0.9, end: 1.5 },
+              { word: "give", start: 1.6, end: 2.1 },
+              { word: "you", start: 2.2, end: 2.7 },
+              { word: "up,", start: 2.8, end: 3.5 },
+              { word: "never", start: 3.6, end: 4.2 },
+              { word: "gonna", start: 4.3, end: 4.7 },
+              { word: "let", start: 4.8, end: 5.1 },
+              { word: "you", start: 5.2, end: 5.3 },
+              { word: "down.", start: 5.3, end: 5.5 },
+            ],
+          },
+          {
+            orderIndex: 1,
+            startTime: 5.5,
+            endTime: 10.2,
+            text: "Never gonna run around and desert you.",
+            words: [
+              { word: "Never", start: 5.5, end: 6.2 },
+              { word: "gonna", start: 6.3, end: 6.8 },
+              { word: "run", start: 6.9, end: 7.4 },
+              { word: "around", start: 7.5, end: 8.3 },
+              { word: "and", start: 8.4, end: 8.8 },
+              { word: "desert", start: 8.9, end: 9.6 },
+              { word: "you.", start: 9.7, end: 10.2 },
+            ],
+          },
+        ],
+      };
+    }
+
+    const pRetry = (await import("p-retry")).default;
+    return await pRetry(
+      async () => {
+        const fileStream = fs.createReadStream(audioPath);
+        const res = await this.client.audio.transcriptions.create({
+          file: fileStream,
+          model: "whisper-large-v3-turbo",
+          response_format: "verbose_json",
+          timestamp_granularities: ["word", "segment"],
+    });
+        const rawSegments = (res as any).segments || [];
+        const segments = rawSegments.map((s: any, idx: number) => ({
+          orderIndex: idx,
+          startTime: s.start,
+          endTime: s.end,
+          text: s.text.trim(),
+          words: s.words?.map((w: any) => ({
+            word: w.word,
+            start: w.start,
+            end: w.end,
+          })),
+        }));
+
+        return {
+          language: (res as any).language || "en",
+          text: (res as any).text || "",
+          segments,
+        };
+      },
+      {
+        retries: 3,
+        onFailedAttempt: (context) => {
+          logger.warn({ attempt: context.attemptNumber, err: (context as any).error?.message }, "Groq Whisper retry");
+        },
+      }
+    );
+  }
+
+  /**
+   * Generic structured JSON caller with Zod validation and corrective prompt retry
+   */
+  public async callStructuredLlm<T>(
+    prompt: string,
+    schema: z.ZodType<T>,
+    maxRetries = 2
+  ): Promise<T> {
+    if (this.isMockMode) {
+      // In mock mode provide safe defaults matching typical calls
+      const parsedDummy = schema.safeParse({
+        candidates: [
+          {
+            startTime: 0.0,
+            endTime: 10.2,
+            transcriptText: "Never gonna give you up, never gonna let you down.",
+            reasoning: "Great energy and instant recognizable hook.",
+          },
+        ],
+        hookStrength: 9.2,
+        retentionPotential: 9.0,
+        standaloneContext: 8.8,
+        informationDensity: 8.5,
+        entertainmentValue: 9.4,
+        emotionalImpact: 8.7,
+        curiositySurprise: 8.9,
+        clarity: 9.5,
+        completeness: 9.0,
+        overallScore: 9.1,
+        title: "Iconic Moment You Cannot Miss #Shorts",
+        description: "Watch this incredible standout moment. #shorts #viral",
+        hashtags: ["#shorts", "#viral", "#entertainment"],
+      });
+
+      if (parsedDummy.success) {
+        return parsedDummy.data;
+      }
+    }
+
+    let currentPrompt = prompt;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        const response = await this.client.chat.completions.create({
+          model: "llama-3.3-70b-versatile",
+          messages: [
+            {
+              role: "system",
+              content:
+                "You are an expert viral short-form video editor. You MUST reply ONLY with valid JSON conforming to the requested schema. Do not include markdown code blocks (```json), explanations, or any other surrounding text.",
+            },
+            {
+              role: "user",
+              content: currentPrompt,
+            },
+          ],
+          response_format: { type: "json_object" },
+          temperature: 0.3,
+        });
+
+        const rawContent = response.choices[0]?.message?.content || "{}";
+        const jsonParsed = JSON.parse(rawContent);
+        return schema.parse(jsonParsed);
+      } catch (err: any) {
+        if (attempt === maxRetries) {
+          throw new Error(`LLM Structured output failed after ${maxRetries} retries: ${err.message}`);
+        }
+        currentPrompt = `${prompt}\n\nATTENTION: Your previous response was invalid. Error: ${err.message}. Please correct your response to strictly match the JSON schema.`;
+      }
+    }
+
+    throw new Error("Failed to produce structured output");
+  }
+}
+
+export const groqService = new GroqService();

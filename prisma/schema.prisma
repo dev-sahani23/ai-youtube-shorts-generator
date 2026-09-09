@@ -1,0 +1,233 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum ProcessingStatus {
+  QUEUED
+  DOWNLOADING
+  EXTRACTING_AUDIO
+  TRANSCRIBING
+  ANALYZING
+  SELECTING_CLIPS
+  RENDERING
+  GENERATING_SUBTITLES
+  READY_FOR_REVIEW
+  UPLOADING
+  PUBLISHED
+  FAILED
+}
+
+enum UploadStatus {
+  PENDING
+  UPLOADING
+  PUBLISHED
+  FAILED
+}
+
+enum ShortStatus {
+  DRAFT
+  RENDERING
+  READY
+  APPROVED
+  REJECTED
+  PUBLISHED
+  FAILED
+}
+
+model User {
+  id              String           @id @default(uuid())
+  email           String           @unique
+  passwordHash    String
+  role            Role             @default(USER)
+  youtubeAccounts YouTubeAccount[]
+  sourceVideos    SourceVideo[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([email])
+}
+
+model YouTubeAccount {
+  id                    String      @id @default(uuid())
+  userId                String
+  user                  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channelId             String
+  channelTitle          String?
+  encryptedAccessToken  String
+  encryptedRefreshToken String?
+  tokenExpiry           DateTime?
+  scopes                String[]
+  isConnected           Boolean     @default(true)
+  uploadJobs            UploadJob[]
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  @@unique([userId, channelId])
+  @@index([userId])
+}
+
+model SourceVideo {
+  id                     String           @id @default(uuid())
+  userId                 String
+  user                   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  youtubeUrl             String
+  youtubeVideoId         String
+  title                  String?
+  duration               Float?
+  width                  Int?
+  height                 Int?
+  ownershipConfirmed     Boolean          @default(false)
+  storagePath            String?
+  audioStoragePath       String?
+  status                 ProcessingStatus @default(QUEUED)
+  processingJobs         ProcessingJob[]
+  transcript             Transcript?
+  clipCandidates         ClipCandidate[]
+  generatedShorts        GeneratedShort[]
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  @@index([userId])
+  @@index([youtubeVideoId])
+}
+
+model Transcript {
+  id            String              @id @default(uuid())
+  sourceVideoId String              @unique
+  sourceVideo   SourceVideo         @relation(fields: [sourceVideoId], references: [id], onDelete: Cascade)
+  language      String              @default("en")
+  rawResponse   Json?
+  segments      TranscriptSegment[]
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  @@index([sourceVideoId])
+}
+
+model TranscriptSegment {
+  id           String      @id @default(uuid())
+  transcriptId String
+  transcript   Transcript  @relation(fields: [transcriptId], references: [id], onDelete: Cascade)
+  orderIndex   Int
+  startTime    Float
+  endTime      Float
+  text         String
+  words        Json?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  @@index([transcriptId, orderIndex])
+  @@index([startTime, endTime])
+}
+
+model ProcessingJob {
+  id            String           @id @default(uuid())
+  sourceVideoId String
+  sourceVideo   SourceVideo      @relation(fields: [sourceVideoId], references: [id], onDelete: Cascade)
+  status        ProcessingStatus @default(QUEUED)
+  currentStage  String?
+  progress      Int              @default(0)
+  stageMetadata Json?
+  error         String?
+  errorCode     String?
+  retryCount    Int              @default(0)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@index([sourceVideoId])
+  @@index([status])
+}
+
+model ClipCandidate {
+  id                 String          @id @default(uuid())
+  sourceVideoId      String
+  sourceVideo        SourceVideo     @relation(fields: [sourceVideoId], references: [id], onDelete: Cascade)
+  startTime          Float
+  endTime            Float
+  transcriptText     String
+  reasoning          String?
+  hookStrength       Float           @default(0)
+  retentionPotential Float           @default(0)
+  standaloneContext  Float           @default(0)
+  informationDensity Float           @default(0)
+  entertainmentValue Float           @default(0)
+  emotionalImpact    Float           @default(0)
+  curiositySurprise  Float           @default(0)
+  clarity            Float           @default(0)
+  completeness       Float           @default(0)
+  overallScore       Float           @default(0)
+  rank               Int?
+  selected           Boolean         @default(false)
+  generatedShort     GeneratedShort?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  @@index([sourceVideoId])
+  @@index([selected])
+}
+
+model GeneratedShort {
+  id              String         @id @default(uuid())
+  sourceVideoId   String
+  sourceVideo     SourceVideo    @relation(fields: [sourceVideoId], references: [id], onDelete: Cascade)
+  clipCandidateId String?        @unique
+  clipCandidate   ClipCandidate? @relation(fields: [clipCandidateId], references: [id], onDelete: SetNull)
+  title           String
+  description     String
+  hashtags        String[]
+  startTime       Float
+  endTime         Float
+  storagePath     String?
+  thumbnailPath   String?
+  status          ShortStatus    @default(DRAFT)
+  renderIsStale   Boolean        @default(false)
+  subtitleTrack   SubtitleTrack?
+  uploadJobs      UploadJob[]
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([sourceVideoId])
+  @@index([status])
+}
+
+model SubtitleTrack {
+  id               String         @id @default(uuid())
+  generatedShortId String         @unique
+  generatedShort   GeneratedShort @relation(fields: [generatedShortId], references: [id], onDelete: Cascade)
+  styleConfig      Json
+  srtPath          String?
+  assPath          String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([generatedShortId])
+}
+
+model UploadJob {
+  id               String          @id @default(uuid())
+  generatedShortId String
+  generatedShort   GeneratedShort  @relation(fields: [generatedShortId], references: [id], onDelete: Cascade)
+  youtubeAccountId String
+  youtubeAccount   YouTubeAccount  @relation(fields: [youtubeAccountId], references: [id], onDelete: Cascade)
+  status           UploadStatus    @default(PENDING)
+  youtubeVideoId   String?
+  youtubeUrl       String?
+  error            String?
+  retryCount       Int             @default(0)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([generatedShortId])
+  @@index([youtubeAccountId])
+  @@index([status])
+}
