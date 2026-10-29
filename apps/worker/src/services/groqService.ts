@@ -40,10 +40,21 @@ export const ClipMetadataOutputSchema = z.object({
 export class GroqService {
   private client: Groq;
   private isMockMode: boolean;
+  private activeChatModel: string;
+  private readonly fallbackModels: string[];
 
   constructor(apiKey = config.GROQ_API_KEY) {
     this.isMockMode = apiKey.includes("mock") || apiKey === "";
     this.client = new Groq({ apiKey });
+    this.activeChatModel = process.env.GROQ_CHAT_MODEL || "qwen/qwen3.8-27b";
+    this.fallbackModels = [
+      process.env.GROQ_CHAT_MODEL,
+      "qwen/qwen3.8-27b",
+      "openai/gpt-oss-120b",
+      "llama-3.3-70b-versatile",
+      "llama-3.1-70b-versatile",
+      "llama-3.1-8b-instant",
+    ].filter((m, i, arr): m is string => Boolean(m) && arr.indexOf(m) === i);
   }
 
   /**
@@ -306,7 +317,7 @@ export class GroqService {
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
         const response = await this.client.chat.completions.create({
-          model: "llama-3.3-70b-versatile",
+          model: this.activeChatModel,
           messages: [
             {
               role: "system",
@@ -326,6 +337,21 @@ export class GroqService {
         const jsonParsed = JSON.parse(rawContent);
         return schema.parse(jsonParsed);
       } catch (err: any) {
+        // If the model is not found on this Groq account, switch to next fallback model
+        if (err?.code === "model_not_found" || err?.status === 404 || err?.message?.includes("does not exist")) {
+          const currentIndex = this.fallbackModels.indexOf(this.activeChatModel);
+          const nextModel = this.fallbackModels[currentIndex + 1];
+          if (nextModel && nextModel !== this.activeChatModel) {
+            logger.warn(
+              { failedModel: this.activeChatModel, fallbackModel: nextModel },
+              "Configured Groq model not found on account, falling back to alternative model"
+            );
+            this.activeChatModel = nextModel;
+            attempt--;
+            continue;
+          }
+        }
+
         if (attempt === maxRetries) {
           throw new Error(`LLM Structured output failed after ${maxRetries} retries: ${err.message}`);
         }
