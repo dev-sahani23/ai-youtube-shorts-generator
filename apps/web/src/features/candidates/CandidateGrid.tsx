@@ -33,14 +33,17 @@ export function CandidateGrid() {
 
   const promoteMutation = useMutation({
     mutationFn: async (candidateId: string) => {
-      const res = await apiClient.post<GeneratedShortDTO>(
+      const res = await apiClient.post<{ id?: string; short?: { id: string } }>(
         `/api/source-videos/${id}/candidates/${candidateId}/promote`
       );
       return res;
     },
-    onSuccess: (short) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.sourceVideos.shorts(id!) });
-      navigate(`/shorts/${short.id}/edit`);
+    onSuccess: (res: any) => {
+      const shortId = res?.short?.id || res?.id;
+      if (shortId) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.sourceVideos.shorts(id!) });
+        navigate(`/shorts/${shortId}/edit`);
+      }
     },
   });
 

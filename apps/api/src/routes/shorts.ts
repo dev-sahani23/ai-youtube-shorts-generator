@@ -39,7 +39,7 @@ router.get("/:id", authMiddleware, async (req: Request, res: Response, next: Nex
       throw new NotFoundError("Short not found");
     }
 
-    res.status(200).json({ short: fullShort });
+    res.status(200).json({ short: fullShort, ...fullShort });
   } catch (error: unknown) {
     next(error);
   }

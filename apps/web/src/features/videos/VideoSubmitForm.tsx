@@ -18,14 +18,19 @@ export function VideoSubmitForm() {
 
   const submitMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiClient.post<SourceVideoDTO>("/api/source-videos", {
+      const res = await apiClient.post<{ id?: string; sourceVideo?: { id: string } }>("/api/source-videos", {
         youtubeUrl,
         ownershipConfirmed: true,
       });
       return res;
     },
     onSuccess: (data) => {
-      navigate(`/videos/${data.id}/tracker`);
+      const videoId = data?.sourceVideo?.id || data?.id;
+      if (videoId) {
+        navigate(`/videos/${videoId}/tracker`);
+      } else {
+        navigate("/videos");
+      }
     },
     onError: (err: unknown) => {
       setError(err instanceof Error ? err.message : "Failed to submit video.");

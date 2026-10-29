@@ -44,46 +44,50 @@ const PIPELINE_STAGES = [
 export function PipelineTrackerPage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
+  const isValidId = Boolean(id && id !== "undefined");
 
   // SSE Realtime stream
-  const { latestEvent, isConnected } = useJobEvents(id);
+  const { latestEvent, isConnected } = useJobEvents(isValidId ? id : undefined);
 
   // Poll source video
-  const { data: video } = useQuery<SourceVideoDTO>({
-    queryKey: queryKeys.sourceVideos.detail(id!),
-    queryFn: () => apiClient.get<SourceVideoDTO>(`/api/source-videos/${id}`),
-    enabled: !!id,
+  const { data: rawVideo } = useQuery<{ sourceVideo?: SourceVideoDTO } | SourceVideoDTO>({
+    queryKey: queryKeys.sourceVideos.detail(id ?? "none"),
+    queryFn: () => apiClient.get<{ sourceVideo?: SourceVideoDTO } | SourceVideoDTO>(`/api/source-videos/${id}`),
+    enabled: isValidId,
     refetchInterval: (query) => {
-      const status = query.state.data?.status;
+      const v = (query.state.data as any)?.sourceVideo ?? query.state.data;
+      const status = v?.status;
       return status === "READY_FOR_REVIEW" || status === "FAILED" ? false : 3000;
     },
   });
+  const video: SourceVideoDTO | undefined = (rawVideo as any)?.sourceVideo ?? (rawVideo as SourceVideoDTO | undefined);
 
   // Current job
-  const { data: job } = useQuery<ProcessingJobDTO>({
-    queryKey: queryKeys.sourceVideos.job(id!),
-    queryFn: () => apiClient.get<ProcessingJobDTO>(`/api/source-videos/${id}/jobs`),
-    enabled: !!id,
+  const { data: rawJob } = useQuery<{ job?: ProcessingJobDTO } | ProcessingJobDTO>({
+    queryKey: queryKeys.sourceVideos.job(id ?? "none"),
+    queryFn: () => apiClient.get<{ job?: ProcessingJobDTO } | ProcessingJobDTO>(`/api/source-videos/${id}/jobs`),
+    enabled: isValidId,
     refetchInterval: 3000,
   });
+  const job: ProcessingJobDTO | undefined = (rawJob as any)?.job ?? (rawJob as ProcessingJobDTO | undefined);
 
   // Transcript segments
   const { data: transcript } = useQuery<{
     transcript: { language: string; segments: TranscriptSegmentDTO[] } | null;
   }>({
-    queryKey: queryKeys.sourceVideos.transcript(id!),
+    queryKey: queryKeys.sourceVideos.transcript(id ?? "none"),
     queryFn: () =>
       apiClient.get<{ transcript: { language: string; segments: TranscriptSegmentDTO[] } | null }>(
         `/api/source-videos/${id}/transcript`
       ),
-    enabled: !!id,
+    enabled: isValidId,
   });
 
   // Generated shorts
   const { data: shortsData } = useQuery<{ shorts?: Array<{ id: string; title: string }>; items?: Array<{ id: string; title: string }> }>({
-    queryKey: queryKeys.sourceVideos.shorts(id!),
+    queryKey: queryKeys.sourceVideos.shorts(id ?? "none"),
     queryFn: () => apiClient.get<{ shorts?: Array<{ id: string; title: string }>; items?: Array<{ id: string; title: string }> }>(`/api/source-videos/${id}/shorts`),
-    enabled: video?.status === "READY_FOR_REVIEW",
+    enabled: isValidId && video?.status === "READY_FOR_REVIEW",
   });
 
   const availableShort = shortsData?.shorts?.[0] || shortsData?.items?.[0];
@@ -156,6 +160,28 @@ export function PipelineTrackerPage() {
     estimateSize: () => 64,
     overscan: 5,
   });
+
+  if (!isValidId) {
+    return (
+      <div className="max-w-xl mx-auto py-16 text-center space-y-4">
+        <div className="p-4 rounded-full bg-amber-500/10 text-amber-500 w-fit mx-auto">
+          <AlertCircle className="h-8 w-8" />
+        </div>
+        <h2 className="text-xl font-semibold text-white">No Video Specified</h2>
+        <p className="text-zinc-400 text-sm">
+          Please select a video from your library or submit a new YouTube URL to track processing.
+        </p>
+        <div className="flex justify-center gap-3 pt-2">
+          <Link to="/submit">
+            <Button>Submit Video</Button>
+          </Link>
+          <Link to="/videos">
+            <Button variant="outline">Browse Videos</Button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">

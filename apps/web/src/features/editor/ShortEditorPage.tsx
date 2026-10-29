@@ -83,7 +83,7 @@ export function ShortEditorPage() {
     enabled: !!id,
   });
 
-  const short = shortData?.short;
+  const short = shortData?.short ?? (shortData as unknown as GeneratedShortDTO);
 
   // Fetch Subtitle Presets
   const { data: presetsData } = useQuery<{ presets: SubtitlePreset[] }>({

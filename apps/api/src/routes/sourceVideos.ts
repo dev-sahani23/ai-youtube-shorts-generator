@@ -175,6 +175,7 @@ router.post(
 
       res.status(201).json({
         message: "Source video submitted and processing job queued",
+        id: sourceVideo.id,
         sourceVideo: {
           id: sourceVideo.id,
           userId: sourceVideo.userId,
@@ -213,7 +214,11 @@ router.get("/:id", authMiddleware, async (req: Request, res: Response, next: Nex
       },
     });
 
-    res.status(200).json({ sourceVideo: fullVideo });
+    if (!fullVideo) {
+      throw new NotFoundError("Source video not found");
+    }
+
+    res.status(200).json({ sourceVideo: fullVideo, ...fullVideo });
   } catch (error: unknown) {
     next(error);
   }
@@ -238,6 +243,25 @@ router.delete("/:id", authMiddleware, async (req: Request, res: Response, next: 
     ]);
 
     res.status(200).json({ message: "Source video deleted successfully" });
+  } catch (error: unknown) {
+    next(error);
+  }
+});
+
+// GET /api/source-videos/:id/jobs - Get latest processing job for video
+router.get("/:id/jobs", authMiddleware, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const video = await assertSourceVideoOwnership(req.params.id as string, req.user!.id);
+    const job = await prisma.processingJob.findFirst({
+      where: { sourceVideoId: video.id },
+      orderBy: { createdAt: "desc" },
+    });
+
+    if (!job) {
+      throw new NotFoundError("Processing job not found for this video");
+    }
+
+    res.status(200).json({ job, ...job });
   } catch (error: unknown) {
     next(error);
   }
@@ -422,6 +446,7 @@ router.post(
         res.status(200).json({
           message: "Short already generated from this candidate",
           short: existingShort,
+          ...existingShort,
         });
         return;
       }
@@ -468,6 +493,7 @@ router.post(
       res.status(201).json({
         message: "Candidate promoted to Short and rendering queued",
         short,
+        ...short,
       });
     } catch (error: unknown) {
       next(error);
