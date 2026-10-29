@@ -1,7 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { Readable } from "stream";
-import { config } from "../config";
+import { config } from "../config/index.js";
 
 export interface StorageService {
   putObject(relativeKey: string, data: Buffer | string): Promise<string>;
@@ -46,8 +46,8 @@ export class LocalDiskStorage implements StorageService {
     const filePath = this.getAbsolutePath(relativeKey);
     try {
       await fs.unlink(filePath);
-    } catch (e: any) {
-      if (e.code !== "ENOENT") throw e;
+    } catch (e: unknown) {
+      if ((e as { code?: string })?.code !== "ENOENT") throw e;
     }
   }
 

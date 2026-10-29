@@ -1,6 +1,6 @@
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
-import { config } from "../config";
+import { config } from "../config/index.js";
 import { QueueNames } from "@youtube-short/shared";
 
 export const redisConnection = new Redis(config.REDIS_URL, {

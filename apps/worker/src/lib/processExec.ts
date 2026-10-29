@@ -1,5 +1,5 @@
-import { execFile, ExecFileOptions } from "child_process";
-import { logger } from "./logger";
+import { execFile, type ExecFileOptions } from "child_process";
+import { logger } from "./logger.js";
 
 export interface ProcessExecResult {
   stdout: string;
@@ -23,14 +23,14 @@ export async function executeProcess(
   args: string[],
   options: ProcessExecOptions = {}
 ): Promise<ProcessExecResult> {
-  const timeoutMs = options.timeoutMs ?? 10 * 60 * 1000; // 10 minutes default
-  const maxBufferBytes = options.maxBufferBytes ?? 50 * 1024 * 1024; // 50MB buffer
+  const timeoutMs = options.timeoutMs ?? 10 * 60 * 1000;
+  const maxBufferBytes = options.maxBufferBytes ?? 50 * 1024 * 1024;
 
   const execOptions: ExecFileOptions = {
-    shell: false, // Critical security constraint: NEVER invoke via shell
+    shell: false,
     timeout: timeoutMs,
     maxBuffer: maxBufferBytes,
-    cwd: options.cwd,
+    ...(options.cwd ? { cwd: options.cwd } : {}),
     env: { ...process.env, ...options.env },
   };
 
@@ -45,7 +45,7 @@ export async function executeProcess(
         logger.error(
           {
             binaryPath,
-            args: args.slice(0, 10), // Log only first few args to avoid logging sensitive data
+            args: args.slice(0, 10),
             errorCode: error.code,
             errorMessage: error.message,
             stderr: stderrStr.slice(-500),

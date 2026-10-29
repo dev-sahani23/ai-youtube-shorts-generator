@@ -1,17 +1,18 @@
-import { Worker, Job } from "bullmq";
-import { QueueNames, prisma, ProcessingStatus } from "@youtube-short/shared";
-import { redisConnection } from "./queues";
-import { config } from "./config";
-import { logger } from "./lib/logger";
+import { Worker, type Job } from "bullmq";
+import { QueueNames, prisma, ProcessingStatus, disconnectDb } from "@youtube-short/shared";
+import { redisConnection } from "./queues/index.js";
+import { config } from "./config/index.js";
+import { logger } from "./lib/logger.js";
+import { publishPipelineEvent } from "./lib/publisher.js";
 
 // Import processors
-import { processDownloadJob } from "./processors/downloadProcessor";
-import { processAudioExtractJob } from "./processors/audioExtractProcessor";
-import { processTranscribeJob } from "./processors/transcribeProcessor";
-import { processAnalyzeJob } from "./processors/analyzeProcessor";
-import { processSubtitleJob } from "./processors/subtitleProcessor";
-import { processRenderJob } from "./processors/renderProcessor";
-import { processUploadJob } from "./processors/uploadProcessor";
+import { processDownloadJob } from "./processors/downloadProcessor.js";
+import { processAudioExtractJob } from "./processors/audioExtractProcessor.js";
+import { processTranscribeJob } from "./processors/transcribeProcessor.js";
+import { processAnalyzeJob } from "./processors/analyzeProcessor.js";
+import { processSubtitleJob } from "./processors/subtitleProcessor.js";
+import { processRenderJob } from "./processors/renderProcessor.js";
+import { processUploadJob } from "./processors/uploadProcessor.js";
 
 async function main() {
   logger.info("Initializing BullMQ Worker processes...");
@@ -63,9 +64,10 @@ async function main() {
     QueueNames.TEST_JOB,
     async (job: Job) => {
       logger.info({ data: job.data }, "Processing test job successfully");
-      if (job.data.processingJobId) {
+      const processingJobId = (job.data as { processingJobId?: string })?.processingJobId;
+      if (processingJobId) {
         await prisma.processingJob.update({
-          where: { id: job.data.processingJobId },
+          where: { id: processingJobId },
           data: { status: ProcessingStatus.READY_FOR_REVIEW, progress: 100 },
         });
       }
@@ -88,9 +90,16 @@ async function main() {
   for (const w of workers) {
     w.on("failed", async (job, err) => {
       logger.error({ queue: w.name, jobId: job?.id, err: err.message }, "Job failed");
-      const sourceVideoId = (job?.data as any)?.sourceVideoId;
+      const sourceVideoId = (job?.data as { sourceVideoId?: string } | undefined)?.sourceVideoId;
       if (sourceVideoId) {
         try {
+          await publishPipelineEvent(sourceVideoId, {
+            type: "error",
+            error: err.message,
+            errorCode: "JOB_PROCESSING_FAILURE",
+            timestamp: new Date().toISOString(),
+          });
+
           await prisma.sourceVideo.update({
             where: { id: sourceVideoId },
             data: { status: ProcessingStatus.FAILED },
@@ -104,8 +113,9 @@ async function main() {
               retryCount: { increment: 1 },
             },
           });
-        } catch (dbErr: any) {
-          logger.error({ dbErr: dbErr.message }, "Failed to update failure status in DB");
+        } catch (dbErr: unknown) {
+          const msg = dbErr instanceof Error ? dbErr.message : String(dbErr);
+          logger.error({ dbErr: msg }, "Failed to update failure status in DB");
         }
       }
     });
@@ -122,6 +132,7 @@ async function main() {
     logger.info("Gracefully stopping all BullMQ workers...");
     await Promise.all(workers.map((w) => w.close()));
     redisConnection.disconnect();
+    await disconnectDb();
     logger.info("All workers stopped.");
     process.exit(0);
   };
