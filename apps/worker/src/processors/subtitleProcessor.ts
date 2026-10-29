@@ -1,9 +1,10 @@
 import { Job } from "bullmq";
-import { prisma, SubtitleJobPayload, ProcessingStatus } from "@youtube-short/shared";
-import { subtitleService } from "../services/subtitleService";
-import { storage } from "../lib/storage";
-import { logger } from "../lib/logger";
-import { queues } from "../queues";
+import { prisma, type SubtitleJobPayload, ProcessingStatus } from "@youtube-short/shared";
+import { subtitleService } from "../services/subtitleService.js";
+import { storage } from "../lib/storage.js";
+import { logger } from "../lib/logger.js";
+import { queues } from "../queues/index.js";
+import { publishPipelineEvent } from "../lib/publisher.js";
 
 export async function processSubtitleJob(job: Job<SubtitleJobPayload>): Promise<void> {
   const { generatedShortId } = job.data;
@@ -27,32 +28,49 @@ export async function processSubtitleJob(job: Job<SubtitleJobPayload>): Promise<
     throw new Error(`Short ${generatedShortId} or its transcript not found`);
   }
 
+  await publishPipelineEvent(short.sourceVideoId, {
+    type: "stage",
+    stage: ProcessingStatus.GENERATING_SUBTITLES,
+    progress: 80,
+    message: "Generating animated karaoke subtitles...",
+    timestamp: new Date().toISOString(),
+  });
+
   const allSegments = short.sourceVideo.transcript.segments;
   // Slice segments covering the clip range
   const clipSegments = allSegments
     .filter((s) => s.endTime >= short.startTime && s.startTime <= short.endTime)
-    .map((s) => ({
-      startTime: s.startTime,
-      endTime: s.endTime,
-      text: s.text,
-      words: s.words as any,
-    }));
+    .map((s) => {
+      const seg: {
+        startTime: number;
+        endTime: number;
+        text: string;
+        words?: Array<{ word: string; start: number; end: number }>;
+      } = {
+        startTime: s.startTime,
+        endTime: s.endTime,
+        text: s.text,
+        ...(s.words ? { words: s.words as Array<{ word: string; start: number; end: number }> } : {}),
+      };
+      return seg;
+    });
 
-  const styleConfig = (short.subtitleTrack?.styleConfig as any) || {
-    fontFamily: "Montserrat-Bold",
-    fontSize: 38,
-    primaryColor: "&H00FFFFFF",
-    highlightColor: "&H0000FFFF",
-    outlineColor: "&H00000000",
-    outlineWidth: 3,
-    backColor: "&H80000000",
-    position: "bottom",
-    alignment: 2,
-    marginV: 220,
-    marginH: 60,
-    maxLines: 2,
-    maxCharsPerLine: 24,
-    karaokeEffect: true,
+  const rawStyle = short.subtitleTrack?.styleConfig as Record<string, unknown> | null;
+  const styleConfig = {
+    fontFamily: (rawStyle?.["fontFamily"] as string) ?? "Montserrat-Bold",
+    fontSize: (rawStyle?.["fontSize"] as number) ?? 38,
+    primaryColor: (rawStyle?.["primaryColor"] as string) ?? "&H00FFFFFF",
+    highlightColor: (rawStyle?.["highlightColor"] as string) ?? "&H0000FFFF",
+    outlineColor: (rawStyle?.["outlineColor"] as string) ?? "&H00000000",
+    outlineWidth: (rawStyle?.["outlineWidth"] as number) ?? 3,
+    backColor: (rawStyle?.["backColor"] as string) ?? "&H80000000",
+    position: (rawStyle?.["position"] as "bottom" | "top" | "center") ?? "bottom",
+    alignment: (rawStyle?.["alignment"] as number) ?? 2,
+    marginV: (rawStyle?.["marginV"] as number) ?? 220,
+    marginH: (rawStyle?.["marginH"] as number) ?? 60,
+    maxLines: (rawStyle?.["maxLines"] as number) ?? 2,
+    maxCharsPerLine: (rawStyle?.["maxCharsPerLine"] as number) ?? 24,
+    karaokeEffect: (rawStyle?.["karaokeEffect"] as boolean) ?? true,
   };
 
   const srtContent = subtitleService.generateSrt(clipSegments, short.startTime);

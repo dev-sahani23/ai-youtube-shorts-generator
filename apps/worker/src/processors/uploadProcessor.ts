@@ -1,16 +1,17 @@
 import { Job } from "bullmq";
 import {
   prisma,
-  UploadJobPayload,
+  type UploadJobPayload,
   UploadStatus,
   ShortStatus,
 } from "@youtube-short/shared";
-import { youtubeUploadService, decryptToken } from "../services/youtubeUploadService";
-import { storage } from "../lib/storage";
-import { logger } from "../lib/logger";
+import { youtubeUploadService, decryptToken } from "../services/youtubeUploadService.js";
+import { storage } from "../lib/storage.js";
+import { logger } from "../lib/logger.js";
+import { publishPipelineEvent } from "../lib/publisher.js";
 
 export async function processUploadJob(job: Job<UploadJobPayload>): Promise<void> {
-  const { uploadJobId, generatedShortId, youTubeAccountId } = job.data;
+  const { uploadJobId, generatedShortId } = job.data;
   logger.info({ uploadJobId, generatedShortId }, "Starting YouTube upload stage");
 
   const uploadJob = await prisma.uploadJob.findUnique({
@@ -56,8 +57,8 @@ export async function processUploadJob(job: Job<UploadJobPayload>): Promise<void
       description: uploadJob.generatedShort.description,
       tags: uploadJob.generatedShort.hashtags,
       accessToken: decryptedAccessToken,
-      refreshToken: decryptedRefreshToken,
-      srtFilePath: srtPath,
+      ...(decryptedRefreshToken ? { refreshToken: decryptedRefreshToken } : {}),
+      ...(srtPath ? { srtFilePath: srtPath } : {}),
     });
 
     await prisma.uploadJob.update({
@@ -74,14 +75,21 @@ export async function processUploadJob(job: Job<UploadJobPayload>): Promise<void
       data: { status: ShortStatus.PUBLISHED },
     });
 
+    await publishPipelineEvent(uploadJob.generatedShort.sourceVideoId, {
+      type: "done",
+      message: `YouTube Short published successfully: ${uploadResult.youtubeUrl}`,
+      timestamp: new Date().toISOString(),
+    });
+
     logger.info({ uploadJobId, youtubeUrl: uploadResult.youtubeUrl }, "YouTube upload published successfully");
-  } catch (err: any) {
-    logger.error({ uploadJobId, err: err.message }, "YouTube upload failed");
+  } catch (err: unknown) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    logger.error({ uploadJobId, err: errorMessage }, "YouTube upload failed");
     await prisma.uploadJob.update({
       where: { id: uploadJobId },
       data: {
         status: UploadStatus.FAILED,
-        error: err.message,
+        error: errorMessage,
         retryCount: { increment: 1 },
       },
     });

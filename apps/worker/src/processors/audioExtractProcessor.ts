@@ -1,9 +1,10 @@
-import { Job } from "bullmq";
-import { prisma, AudioExtractJobPayload, ProcessingStatus } from "@youtube-short/shared";
-import { ffmpegService } from "../services/ffmpegService";
-import { storage } from "../lib/storage";
-import { logger } from "../lib/logger";
-import { queues } from "../queues";
+import type { Job } from "bullmq";
+import { prisma, type AudioExtractJobPayload, ProcessingStatus } from "@youtube-short/shared";
+import { ffmpegService } from "../services/ffmpegService.js";
+import { storage } from "../lib/storage.js";
+import { logger } from "../lib/logger.js";
+import { queues } from "../queues/index.js";
+import { publishPipelineEvent } from "../lib/publisher.js";
 
 export async function processAudioExtractJob(job: Job<AudioExtractJobPayload>): Promise<void> {
   const { sourceVideoId, videoPath } = job.data;
@@ -24,6 +25,13 @@ export async function processAudioExtractJob(job: Job<AudioExtractJobPayload>): 
     });
     return;
   }
+
+  await publishPipelineEvent(sourceVideoId, {
+    type: "stage",
+    stage: ProcessingStatus.EXTRACTING_AUDIO,
+    progress: 25,
+    timestamp: new Date().toISOString(),
+  });
 
   await prisma.sourceVideo.update({
     where: { id: sourceVideoId },

@@ -1,9 +1,10 @@
 import { Job } from "bullmq";
-import { prisma, TranscribeJobPayload, ProcessingStatus } from "@youtube-short/shared";
-import { groqService } from "../services/groqService";
-import { storage } from "../lib/storage";
-import { logger } from "../lib/logger";
-import { queues } from "../queues";
+import { prisma, type TranscribeJobPayload, ProcessingStatus } from "@youtube-short/shared";
+import { groqService } from "../services/groqService.js";
+import { storage } from "../lib/storage.js";
+import { logger } from "../lib/logger.js";
+import { queues } from "../queues/index.js";
+import { publishPipelineEvent } from "../lib/publisher.js";
 
 export async function processTranscribeJob(job: Job<TranscribeJobPayload>): Promise<void> {
   const { sourceVideoId, audioPath } = job.data;
@@ -24,6 +25,14 @@ export async function processTranscribeJob(job: Job<TranscribeJobPayload>): Prom
     return;
   }
 
+  await publishPipelineEvent(sourceVideoId, {
+    type: "stage",
+    stage: ProcessingStatus.TRANSCRIBING,
+    progress: 40,
+    message: "Transcribing audio with Whisper...",
+    timestamp: new Date().toISOString(),
+  });
+
   await prisma.sourceVideo.update({
     where: { id: sourceVideoId },
     data: { status: ProcessingStatus.TRANSCRIBING },
@@ -43,7 +52,7 @@ export async function processTranscribeJob(job: Job<TranscribeJobPayload>): Prom
       language: result.language,
       rawResponse: { fullText: result.text },
       segments: {
-        create: result.segments.map((s) => ({
+        create: result.segments.map((s: { orderIndex: number; startTime: number; endTime: number; text: string; words?: unknown }) => ({
           orderIndex: s.orderIndex,
           startTime: s.startTime,
           endTime: s.endTime,

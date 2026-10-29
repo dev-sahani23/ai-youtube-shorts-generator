@@ -1,7 +1,7 @@
 import { Job } from "bullmq";
 import {
   prisma,
-  AnalyzeJobPayload,
+  type AnalyzeJobPayload,
   ProcessingStatus,
   ShortStatus,
 } from "@youtube-short/shared";
@@ -10,9 +10,10 @@ import {
   CandidateGenerationOutputSchema,
   CandidateScoresSchema,
   ClipMetadataOutputSchema,
-} from "../services/groqService";
-import { logger } from "../lib/logger";
-import { queues } from "../queues";
+} from "../services/groqService.js";
+import { logger } from "../lib/logger.js";
+import { queues } from "../queues/index.js";
+import { publishPipelineEvent } from "../lib/publisher.js";
 
 export async function processAnalyzeJob(job: Job<AnalyzeJobPayload>): Promise<void> {
   const { sourceVideoId, transcriptId } = job.data;
@@ -35,6 +36,14 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobPayload>): Promise<vo
   if (existingCandidates.length > 0) {
     logger.info({ sourceVideoId }, "Candidates already analyzed, proceeding to shorts setup");
   } else {
+    await publishPipelineEvent(sourceVideoId, {
+      type: "stage",
+      stage: ProcessingStatus.ANALYZING,
+      progress: 60,
+      message: "Analyzing viral hooks and retention potential with AI...",
+      timestamp: new Date().toISOString(),
+    });
+
     await prisma.sourceVideo.update({
       where: { id: sourceVideoId },
       data: { status: ProcessingStatus.ANALYZING },
@@ -65,6 +74,14 @@ Format as JSON: { "candidates": [ ... ] }`;
       candidatePrompt,
       CandidateGenerationOutputSchema
     );
+
+    await publishPipelineEvent(sourceVideoId, {
+      type: "stage",
+      stage: ProcessingStatus.SELECTING_CLIPS,
+      progress: 75,
+      message: "Scoring and ranking top short clip candidates...",
+      timestamp: new Date().toISOString(),
+    });
 
     await prisma.sourceVideo.update({
       where: { id: sourceVideoId },
@@ -98,7 +115,7 @@ Evaluate:
     candidatesWithScores.sort((a, b) => b.scores.overallScore - a.scores.overallScore);
 
     for (let i = 0; i < candidatesWithScores.length; i++) {
-      const item = candidatesWithScores[i];
+      const item = candidatesWithScores[i]!;
       const isSelected = i === 0; // Select top candidate for automatic initial render
 
       // Generate metadata (Title, description, hashtags)

@@ -1,13 +1,14 @@
-import { Job } from "bullmq";
+import type { Job } from "bullmq";
 import {
   prisma,
-  RenderJobPayload,
+  type RenderJobPayload,
   ProcessingStatus,
   ShortStatus,
 } from "@youtube-short/shared";
-import { ffmpegService } from "../services/ffmpegService";
-import { storage } from "../lib/storage";
-import { logger } from "../lib/logger";
+import { ffmpegService } from "../services/ffmpegService.js";
+import { storage } from "../lib/storage.js";
+import { logger } from "../lib/logger.js";
+import { publishPipelineEvent } from "../lib/publisher.js";
 
 export async function processRenderJob(job: Job<RenderJobPayload>): Promise<void> {
   const { sourceVideoId, generatedShortId, forceRerender } = job.data;
@@ -35,6 +36,13 @@ export async function processRenderJob(job: Job<RenderJobPayload>): Promise<void
     return;
   }
 
+  await publishPipelineEvent(sourceVideoId, {
+    type: "stage",
+    stage: ProcessingStatus.RENDERING,
+    progress: 80,
+    timestamp: new Date().toISOString(),
+  });
+
   await prisma.sourceVideo.update({
     where: { id: sourceVideoId },
     data: { status: ProcessingStatus.RENDERING },
@@ -56,18 +64,26 @@ export async function processRenderJob(job: Job<RenderJobPayload>): Promise<void
     ? storage.getAbsolutePath(short.subtitleTrack.assPath)
     : undefined;
 
-  const { relativePath } = await ffmpegService.renderVerticalClip({
+  const { relativePath: renderedPath } = await ffmpegService.renderVerticalClip({
     sourceVideoPath: absoluteSourceVideoPath,
     generatedShortId,
     startTime: short.startTime,
     duration,
-    assSubtitlePath,
+    ...(assSubtitlePath ? { assSubtitlePath } : {}),
+  });
+
+  // Generate thumbnail from first second of the rendered short
+  const { relativePath: thumbPath } = await ffmpegService.generateThumbnail({
+    videoPath: storage.getAbsolutePath(renderedPath),
+    generatedShortId,
+    timestamp: 0.5,
   });
 
   await prisma.generatedShort.update({
     where: { id: generatedShortId },
     data: {
-      storagePath: relativePath,
+      storagePath: renderedPath,
+      thumbnailPath: thumbPath,
       status: ShortStatus.READY,
       renderIsStale: false,
     },
@@ -87,5 +103,11 @@ export async function processRenderJob(job: Job<RenderJobPayload>): Promise<void
     },
   });
 
-  logger.info({ generatedShortId, renderedPath: relativePath }, "Short render finished. Ready for review.");
+  await publishPipelineEvent(sourceVideoId, {
+    type: "done",
+    message: "Short render finished. Ready for review.",
+    timestamp: new Date().toISOString(),
+  });
+
+  logger.info({ generatedShortId, renderedPath, thumbPath }, "Short render finished. Ready for review.");
 }

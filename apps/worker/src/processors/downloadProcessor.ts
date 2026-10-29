@@ -1,8 +1,9 @@
-import { Job } from "bullmq";
-import { prisma, DownloadJobPayload, ProcessingStatus } from "@youtube-short/shared";
-import { ytDlpService } from "../services/ytDlpService";
-import { logger } from "../lib/logger";
-import { queues } from "../queues";
+import type { Job } from "bullmq";
+import { prisma, type DownloadJobPayload, ProcessingStatus } from "@youtube-short/shared";
+import { ytDlpService } from "../services/ytDlpService.js";
+import { logger } from "../lib/logger.js";
+import { queues } from "../queues/index.js";
+import { publishPipelineEvent } from "../lib/publisher.js";
 
 export async function processDownloadJob(job: Job<DownloadJobPayload>): Promise<void> {
   const { sourceVideoId, youtubeUrl } = job.data;
@@ -26,6 +27,13 @@ export async function processDownloadJob(job: Job<DownloadJobPayload>): Promise<
     return;
   }
 
+  await publishPipelineEvent(sourceVideoId, {
+    type: "stage",
+    stage: ProcessingStatus.DOWNLOADING,
+    progress: 10,
+    timestamp: new Date().toISOString(),
+  });
+
   await prisma.sourceVideo.update({
     where: { id: sourceVideoId },
     data: { status: ProcessingStatus.DOWNLOADING },
@@ -42,18 +50,18 @@ export async function processDownloadJob(job: Job<DownloadJobPayload>): Promise<
     where: { id: sourceVideoId },
     data: {
       storagePath: relativePath,
-      duration: metadata.duration,
-      width: metadata.width,
-      height: metadata.height,
-      title: video.title || metadata.title,
+      duration: metadata.duration ?? null,
+      width: metadata.width ?? null,
+      height: metadata.height ?? null,
+      title: video.title ?? metadata.title ?? null,
     },
   });
 
-  logger.info({ sourceVideoId, relativePath }, "Download complete, queueing audio extraction");
-
-  // Advance pipeline
+  // Advance to next stage in the pipeline
   await queues.extractAudio.add("extract-audio", {
     sourceVideoId,
     videoPath: relativePath,
   });
+
+  logger.info({ sourceVideoId, relativePath }, "Download stage complete. Queued extract-audio");
 }
