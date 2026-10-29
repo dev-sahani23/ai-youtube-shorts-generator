@@ -49,6 +49,9 @@ export function createApp() {
     })
   );
 
+  // 3.5. Health probes (Liveness & Readiness bypass sessions and rate limits)
+  app.use("/api", healthRouter);
+
   // 4. CSRF Protection for Session Auth (Origin Verification on Mutating Methods)
   app.use((req: Request, _res: Response, next: NextFunction) => {
     const mutatingMethods = ["POST", "PUT", "PATCH", "DELETE"];
@@ -67,7 +70,7 @@ export function createApp() {
   app.use(express.urlencoded({ extended: true, limit: "2mb" }));
   app.use(cookieParser());
 
-  // 6. Session Store with Redis (Adapting ioredis to connect-redis v9 expectations)
+  // 6. Session Store with Redis (Adapting ioredis to connect-redis expectations)
   let redisClient: Redis | null = null;
   try {
     redisClient = new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 });
@@ -88,6 +91,21 @@ export function createApp() {
           },
           del: (keys: string | string[]) => redisClient!.del(Array.isArray(keys) ? keys : [keys]),
           mget: (keys: string[]) => redisClient!.mget(keys),
+          mGet: (keys: string[]) => redisClient!.mget(keys),
+          expire: (key: string, ttl: number) => redisClient!.expire(key, ttl),
+          ttl: (key: string) => redisClient!.ttl(key),
+          scanIterator: async function* (options?: { MATCH?: string; COUNT?: number }) {
+            let cursor = "0";
+            const match = options?.MATCH ?? "*";
+            const count = options?.COUNT ?? 100;
+            do {
+              const [nextCursor, keys] = await redisClient!.scan(cursor, "MATCH", match, "COUNT", count);
+              cursor = nextCursor;
+              if (keys.length > 0) {
+                yield keys;
+              }
+            } while (cursor !== "0");
+          },
         } as any,
         prefix: "sess:",
       })
@@ -112,7 +130,6 @@ export function createApp() {
   app.use("/api", apiLimiter);
 
   // 8. Registered Routes
-  app.use("/api", healthRouter);
   app.use("/api", docsRouter);
   app.use("/api/auth", authRouter);
   app.use("/api/dashboard", dashboardRouter);

@@ -96,4 +96,10 @@ describe("API Integration & Security Tests", () => {
     expect(res.body.services.database).toBe("connected");
     expect(res.body.services.redis).toBe("connected");
   });
+
+  it("should return live status on /api/health/live without session errors", async () => {
+    const res = await request(app).get("/api/health/live");
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("alive");
+  });
 });
