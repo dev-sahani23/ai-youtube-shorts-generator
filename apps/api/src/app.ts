@@ -1,58 +1,101 @@
-import express from "express";
+import express, { type Request, type Response, type NextFunction } from "express";
 import helmet from "helmet";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import session from "express-session";
 import { RedisStore } from "connect-redis";
 import { Redis } from "ioredis";
-import { config } from "./config";
-import { errorHandler } from "./middleware/errorHandler";
-import { apiLimiter } from "./middleware/rateLimit";
-import healthRouter from "./routes/health";
-import authRouter from "./routes/auth";
-import sourceVideosRouter from "./routes/sourceVideos";
-import shortsRouter from "./routes/shorts";
-import youtubeRouter from "./routes/youtube";
-import uploadsRouter from "./routes/uploads";
-import { NotFoundError } from "./lib/errors";
+import crypto from "crypto";
+import { ForbiddenError, NotFoundError } from "@youtube-short/shared";
+import { config } from "./config/index.js";
+import { errorHandler } from "./middleware/errorHandler.js";
+import { apiLimiter } from "./middleware/rateLimit.js";
+import healthRouter from "./routes/health.js";
+import docsRouter from "./routes/docs.js";
+import authRouter from "./routes/auth.js";
+import dashboardRouter from "./routes/dashboard.js";
+import presetsRouter from "./routes/presets.js";
+import sourceVideosRouter from "./routes/sourceVideos.js";
+import shortsRouter from "./routes/shorts.js";
+import mediaRouter from "./routes/media.js";
+import youtubeRouter from "./routes/youtube.js";
 
 export function createApp() {
   const app = express();
 
-  // 1. Security Headers
-  app.use(helmet());
+  // 1. Request ID tracking
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const reqId = (req.headers["x-request-id"] as string) ?? crypto.randomUUID();
+    req.requestId = reqId;
+    res.setHeader("X-Request-Id", reqId);
+    next();
+  });
 
-  // 2. CORS
+  // 2. Security Headers (configured to allow media streaming & cross-origin previews)
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: "cross-origin" },
+      contentSecurityPolicy: false,
+    })
+  );
+
+  // 3. Strict CORS
   app.use(
     cors({
       origin: config.CORS_ORIGIN,
       credentials: true,
+      methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      allowedHeaders: ["Content-Type", "Authorization", "X-Request-Id", "X-CSRF-Token"],
     })
   );
 
-  // 3. Body parsers with limits
+  // 4. CSRF Protection for Session Auth (Origin Verification on Mutating Methods)
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    const mutatingMethods = ["POST", "PUT", "PATCH", "DELETE"];
+    if (mutatingMethods.includes(req.method)) {
+      const origin = req.headers.origin ?? req.headers.referer;
+      if (origin && !origin.startsWith(config.CORS_ORIGIN)) {
+        next(new ForbiddenError("Cross-Site Request Forgery (CSRF) origin verification failed"));
+        return;
+      }
+    }
+    next();
+  });
+
+  // 5. Body Parsers with limits
   app.use(express.json({ limit: "2mb" }));
   app.use(express.urlencoded({ extended: true, limit: "2mb" }));
   app.use(cookieParser());
 
-  // 4. Session Store with Redis
+  // 6. Session Store with Redis (Adapting ioredis to connect-redis v9 expectations)
   let redisClient: Redis | null = null;
   try {
-    redisClient = new Redis(config.REDIS_URL);
-  } catch (err) {
+    redisClient = new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 });
+  } catch (err: unknown) {
     console.warn("Redis client initialization warning:", err);
   }
 
   const sessionStore = redisClient
     ? new RedisStore({
-        client: redisClient,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        client: {
+          get: (key: string) => redisClient!.get(key),
+          set: (key: string, val: string, options?: { expiration?: { type: string; value: number } }) => {
+            if (options?.expiration?.type === "EX") {
+              return redisClient!.set(key, val, "EX", options.expiration.value);
+            }
+            return redisClient!.set(key, val);
+          },
+          del: (keys: string | string[]) => redisClient!.del(Array.isArray(keys) ? keys : [keys]),
+          mget: (keys: string[]) => redisClient!.mget(keys),
+        } as any,
         prefix: "sess:",
       })
     : undefined;
 
   app.use(
     session({
-      store: sessionStore,
+      ...(sessionStore ? { store: sessionStore } : {}),
       secret: config.SESSION_SECRET,
       resave: false,
       saveUninitialized: false,
@@ -65,23 +108,26 @@ export function createApp() {
     })
   );
 
-  // 5. Global Rate Limiter
+  // 7. Global API Rate Limiter
   app.use("/api", apiLimiter);
 
-  // 6. Routes
+  // 8. Registered Routes
   app.use("/api", healthRouter);
+  app.use("/api", docsRouter);
   app.use("/api/auth", authRouter);
+  app.use("/api/dashboard", dashboardRouter);
+  app.use("/api/subtitle-presets", presetsRouter);
   app.use("/api/source-videos", sourceVideosRouter);
   app.use("/api/shorts", shortsRouter);
+  app.use("/api/media", mediaRouter);
   app.use("/api/youtube", youtubeRouter);
-  app.use("/api/uploads", uploadsRouter);
 
-  // 7. 404 Handler
-  app.use((req, _res, next) => {
+  // 9. 404 Handler
+  app.use((req: Request, _res: Response, next: NextFunction) => {
     next(new NotFoundError(`Route not found: ${req.method} ${req.originalUrl}`));
   });
 
-  // 8. Centralized Error Handler
+  // 10. Centralized Error Handler
   app.use(errorHandler);
 
   return app;

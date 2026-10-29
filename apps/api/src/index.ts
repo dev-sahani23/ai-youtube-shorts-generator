@@ -1,6 +1,7 @@
-import { createApp } from "./app";
-import { config } from "./config";
-import { logger } from "./lib/logger";
+import { createApp } from "./app.js";
+import { config } from "./config/index.js";
+import { logger } from "./lib/logger.js";
+import { disconnectDb } from "@youtube-short/shared";
 
 const app = createApp();
 
@@ -9,13 +10,18 @@ const server = app.listen(config.PORT, () => {
 });
 
 // Graceful shutdown
-const shutdown = () => {
+const shutdown = async () => {
   logger.info("Gracefully stopping API server...");
-  server.close(() => {
+  server.close(async () => {
     logger.info("HTTP server closed.");
+    await disconnectDb();
     process.exit(0);
   });
 };
 
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
+process.on("SIGTERM", () => {
+  void shutdown();
+});
+process.on("SIGINT", () => {
+  void shutdown();
+});
