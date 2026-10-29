@@ -74,7 +74,37 @@ export class YtDlpService {
       await storage.putObject(relativeKey, Buffer.from("DUMMY_VIDEO_STREAM_FOR_DEV"));
     }
 
-    const metadata = await this.getMetadata(youtubeUrl);
+    // Fast local probe via ffprobe to avoid a redundant 5-second remote network call
+    let metadata: VideoMetadata = { duration: 60, title: "YouTube Video" };
+    try {
+      const { stdout: probeOut } = await executeProcess("ffprobe", [
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=width,height,duration",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "json",
+        outputPath,
+      ]);
+      const probeJson = JSON.parse(probeOut) as {
+        streams?: Array<{ width?: number; height?: number; duration?: string }>;
+        format?: { duration?: string };
+      };
+      const stream = probeJson.streams?.[0];
+      const duration = parseFloat(stream?.duration || probeJson.format?.duration || "60") || 60;
+      metadata = {
+        duration: Math.round(duration),
+        ...(stream?.width !== undefined ? { width: stream.width } : {}),
+        ...(stream?.height !== undefined ? { height: stream.height } : {}),
+        title: "YouTube Video",
+      };
+    } catch {
+      metadata = await this.getMetadata(youtubeUrl);
+    }
     return {
       relativePath: relativeKey,
       absolutePath: outputPath,

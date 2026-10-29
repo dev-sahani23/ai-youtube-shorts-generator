@@ -10,19 +10,30 @@ export async function processTranscribeJob(job: Job<TranscribeJobPayload>): Prom
   const { sourceVideoId, audioPath } = job.data;
   logger.info({ sourceVideoId, audioPath }, "Starting transcription stage");
 
-  // Idempotency: Skip if transcript already exists
+  // Idempotency: Skip if real transcript already exists
   const existingTranscript = await prisma.transcript.findUnique({
     where: { sourceVideoId },
     include: { segments: true },
   });
 
-  if (existingTranscript && existingTranscript.segments.length > 0) {
+  const isMockTranscript =
+    existingTranscript?.segments.length === 2 &&
+    existingTranscript?.segments[0]?.text.includes("Never gonna give you up") &&
+    existingTranscript?.rawResponse &&
+    Boolean((existingTranscript.rawResponse as Record<string, unknown>)["fullText"]?.toString().includes("Never gonna give you up"));
+
+  if (existingTranscript && existingTranscript.segments.length > 0 && !isMockTranscript) {
     logger.info({ sourceVideoId }, "Transcript already exists, advancing to analyze");
     await queues.analyze.add("analyze", {
       sourceVideoId,
       transcriptId: existingTranscript.id,
     });
     return;
+  }
+
+  if (existingTranscript && isMockTranscript) {
+    await prisma.transcriptSegment.deleteMany({ where: { transcriptId: existingTranscript.id } });
+    await prisma.transcript.delete({ where: { id: existingTranscript.id } });
   }
 
   await publishPipelineEvent(sourceVideoId, {

@@ -1,6 +1,8 @@
+import fs from "fs";
 import type { Job } from "bullmq";
 import { prisma, type DownloadJobPayload, ProcessingStatus } from "@youtube-short/shared";
 import { ytDlpService } from "../services/ytDlpService.js";
+import { storage } from "../lib/storage.js";
 import { logger } from "../lib/logger.js";
 import { queues } from "../queues/index.js";
 import { publishPipelineEvent } from "../lib/publisher.js";
@@ -17,12 +19,22 @@ export async function processDownloadJob(job: Job<DownloadJobPayload>): Promise<
     throw new Error(`SourceVideo ${sourceVideoId} not found`);
   }
 
-  // Idempotency: Skip if already downloaded and storage path exists
-  if (video.storagePath && video.status !== ProcessingStatus.QUEUED && video.status !== ProcessingStatus.FAILED) {
+  // Idempotency: Skip if already downloaded and storage path exists with real content (> 1KB)
+  let fileIsValid = false;
+  if (video.storagePath && (await storage.exists(video.storagePath))) {
+    try {
+      const stats = fs.statSync(storage.getAbsolutePath(video.storagePath));
+      fileIsValid = stats.size > 1000;
+    } catch {
+      fileIsValid = false;
+    }
+  }
+
+  if (fileIsValid && video.status !== ProcessingStatus.QUEUED && video.status !== ProcessingStatus.FAILED) {
     logger.info({ sourceVideoId }, "Source video already acquired, advancing to extract audio");
     await queues.extractAudio.add("extract-audio", {
       sourceVideoId,
-      videoPath: video.storagePath,
+      videoPath: video.storagePath!,
     });
     return;
   }

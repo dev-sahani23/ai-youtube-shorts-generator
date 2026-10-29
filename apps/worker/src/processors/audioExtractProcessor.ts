@@ -1,3 +1,4 @@
+import fs from "fs";
 import type { Job } from "bullmq";
 import { prisma, type AudioExtractJobPayload, ProcessingStatus } from "@youtube-short/shared";
 import { ffmpegService } from "../services/ffmpegService.js";
@@ -16,12 +17,22 @@ export async function processAudioExtractJob(job: Job<AudioExtractJobPayload>): 
 
   if (!video) throw new Error(`SourceVideo ${sourceVideoId} not found`);
 
-  // Idempotency: Skip if audio already extracted
+  // Idempotency: Skip if audio already extracted and valid (> 1KB)
+  let audioIsValid = false;
   if (video.audioStoragePath && (await storage.exists(video.audioStoragePath))) {
+    try {
+      const stats = fs.statSync(storage.getAbsolutePath(video.audioStoragePath));
+      audioIsValid = stats.size > 1000;
+    } catch {
+      audioIsValid = false;
+    }
+  }
+
+  if (audioIsValid) {
     logger.info({ sourceVideoId }, "Audio file already exists, skipping to transcription");
     await queues.transcribe.add("transcribe", {
       sourceVideoId,
-      audioPath: video.audioStoragePath,
+      audioPath: video.audioStoragePath!,
     });
     return;
   }

@@ -37,6 +37,42 @@ export const ClipMetadataOutputSchema = z.object({
   hashtags: z.array(z.string()),
 });
 
+// Fast Unified Candidate Analysis Schema (Combines extraction, 10-score virality, and metadata into 1 LLM call)
+export const UnifiedCandidateScoresSchema = z.object({
+  hookStrength: z.number().min(0).max(10),
+  retentionPotential: z.number().min(0).max(10),
+  standaloneContext: z.number().min(0).max(10),
+  informationDensity: z.number().min(0).max(10),
+  entertainmentValue: z.number().min(0).max(10),
+  emotionalImpact: z.number().min(0).max(10),
+  curiositySurprise: z.number().min(0).max(10),
+  clarity: z.number().min(0).max(10),
+  completeness: z.number().min(0).max(10),
+  overallScore: z.number().min(0).max(10),
+});
+
+export const UnifiedCandidateMetadataSchema = z.object({
+  title: z.string().max(100),
+  description: z.string().max(5000),
+  hashtags: z.array(z.string()),
+});
+
+export const UnifiedCandidateSchema = z.object({
+  startTime: z.number(),
+  endTime: z.number(),
+  transcriptText: z.string(),
+  reasoning: z.string(),
+  scores: UnifiedCandidateScoresSchema,
+  metadata: UnifiedCandidateMetadataSchema,
+});
+
+export const UnifiedAnalysisOutputSchema = z.object({
+  candidates: z.array(UnifiedCandidateSchema),
+});
+
+export type UnifiedCandidate = z.infer<typeof UnifiedCandidateSchema>;
+export type UnifiedAnalysisOutput = z.infer<typeof UnifiedAnalysisOutputSchema>;
+
 export class GroqService {
   private client: Groq;
   private isMockMode: boolean;
@@ -283,15 +319,7 @@ export class GroqService {
   ): Promise<T> {
     if (this.isMockMode) {
       // In mock mode provide safe defaults matching typical calls
-      const parsedDummy = schema.safeParse({
-        candidates: [
-          {
-            startTime: 0.0,
-            endTime: 10.2,
-            transcriptText: "Never gonna give you up, never gonna let you down.",
-            reasoning: "Great energy and instant recognizable hook.",
-          },
-        ],
+      const defaultScores = {
         hookStrength: 9.2,
         retentionPotential: 9.0,
         standaloneContext: 8.8,
@@ -302,9 +330,26 @@ export class GroqService {
         clarity: 9.5,
         completeness: 9.0,
         overallScore: 9.1,
+      };
+      const defaultMetadata = {
         title: "Iconic Moment You Cannot Miss #Shorts",
         description: "Watch this incredible standout moment. #shorts #viral",
         hashtags: ["#shorts", "#viral", "#entertainment"],
+      };
+
+      const parsedDummy = schema.safeParse({
+        candidates: [
+          {
+            startTime: 0.0,
+            endTime: 10.2,
+            transcriptText: "Never gonna give you up, never gonna let you down.",
+            reasoning: "Great energy and instant recognizable hook.",
+            scores: defaultScores,
+            metadata: defaultMetadata,
+          },
+        ],
+        ...defaultScores,
+        ...defaultMetadata,
       });
 
       if (parsedDummy.success) {
