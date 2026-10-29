@@ -1,8 +1,8 @@
 import crypto from "crypto";
 import { google } from "googleapis";
 import fs from "fs";
-import { config } from "../config";
-import { logger } from "../lib/logger";
+import { config } from "../config/index.js";
+import { logger } from "../lib/logger.js";
 
 export interface YouTubeUploadParams {
   videoFilePath: string;
@@ -38,7 +38,14 @@ export function decryptToken(encryptedData: string, secretKey = config.TOKEN_ENC
     throw new Error("Invalid encrypted token format");
   }
 
-  const [ivHex, authTagHex, encryptedText] = parts;
+  const ivHex = parts[0];
+  const authTagHex = parts[1];
+  const encryptedText = parts[2];
+
+  if (!ivHex || !authTagHex || !encryptedText) {
+    throw new Error("Invalid encrypted token segments");
+  }
+
   const iv = Buffer.from(ivHex, "hex");
   const authTag = Buffer.from(authTagHex, "hex");
   const key = crypto.scryptSync(secretKey, "salt", 32);
@@ -46,8 +53,7 @@ export function decryptToken(encryptedData: string, secretKey = config.TOKEN_ENC
   const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
   decipher.setAuthTag(authTag);
 
-  let decrypted = decipher.update(encryptedText, "hex", "utf8");
-  decrypted += decipher.final("utf8");
+  const decrypted = decipher.update(encryptedText, "hex", "utf8") + decipher.final("utf8");
 
   return decrypted;
 }
@@ -75,7 +81,7 @@ export class YouTubeUploadService {
     const oauth2Client = new google.auth.OAuth2();
     oauth2Client.setCredentials({
       access_token: params.accessToken,
-      refresh_token: params.refreshToken,
+      ...(params.refreshToken ? { refresh_token: params.refreshToken } : {}),
     });
 
     const youtube = google.youtube({ version: "v3", auth: oauth2Client });
@@ -123,8 +129,9 @@ export class YouTubeUploadService {
           },
         });
         logger.info({ videoId }, "Uploaded captions track to YouTube Short");
-      } catch (captionErr: any) {
-        logger.warn({ err: captionErr.message }, "Warning: Failed to attach captions to video");
+      } catch (captionErr: unknown) {
+        const msg = captionErr instanceof Error ? captionErr.message : String(captionErr);
+        logger.warn({ err: msg }, "Warning: Failed to attach captions to video");
       }
     }
 

@@ -1,4 +1,4 @@
-import { SubtitleStyleConfig } from "@youtube-short/shared";
+import type { SubtitleStyleConfig } from "@youtube-short/shared";
 
 export interface WordTimestamp {
   word: string;

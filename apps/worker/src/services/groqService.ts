@@ -1,9 +1,9 @@
 import { Groq } from "groq-sdk";
-import pRetry from "p-retry";
+
 import fs from "fs";
 import { z } from "zod";
-import { config } from "../config";
-import { logger } from "../lib/logger";
+import { config } from "../config/index.js";
+import { logger } from "../lib/logger.js";
 
 // Candidate Generation Schema
 export const CandidateClipItemSchema = z.object({

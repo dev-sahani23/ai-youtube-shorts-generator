@@ -1,7 +1,6 @@
-import path from "path";
-import { executeProcess } from "../lib/processExec";
-import { storage } from "../lib/storage";
-import { logger } from "../lib/logger";
+import { executeProcess } from "../lib/processExec.js";
+import { storage } from "../lib/storage.js";
+import { logger } from "../lib/logger.js";
 
 export interface VideoMetadata {
   duration: number;
@@ -30,15 +29,16 @@ export class YtDlpService {
 
     try {
       const { stdout } = await executeProcess(this.binary, args);
-      const json = JSON.parse(stdout);
+      const json = JSON.parse(stdout) as { duration?: number; width?: number; height?: number; title?: string };
       return {
         duration: Number(json.duration) || 0,
-        width: json.width,
-        height: json.height,
-        title: json.title,
+        ...(json.width !== undefined ? { width: json.width } : {}),
+        ...(json.height !== undefined ? { height: json.height } : {}),
+        ...(json.title !== undefined ? { title: json.title } : {}),
       };
-    } catch (err: any) {
-      logger.warn({ err: err.message, url: youtubeUrl }, "yt-dlp metadata extraction failed, fallback to defaults");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn({ err: msg, url: youtubeUrl }, "yt-dlp metadata extraction failed, fallback to defaults");
       return { duration: 60, title: "YouTube Video" };
     }
   }
@@ -67,9 +67,10 @@ export class YtDlpService {
 
     try {
       await executeProcess(this.binary, args);
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
       // In dev or test mode if yt-dlp binary is missing or video restricted, create a dummy placeholder video
-      logger.warn({ err: err.message }, "yt-dlp download failed, checking fallback dummy file");
+      logger.warn({ err: msg }, "yt-dlp download failed, checking fallback dummy file");
       await storage.putObject(relativeKey, Buffer.from("DUMMY_VIDEO_STREAM_FOR_DEV"));
     }
 

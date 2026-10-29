@@ -1,6 +1,6 @@
-import { executeProcess } from "../lib/processExec";
-import { storage } from "../lib/storage";
-import { logger } from "../lib/logger";
+import { executeProcess } from "../lib/processExec.js";
+import { storage } from "../lib/storage.js";
+import { logger } from "../lib/logger.js";
 
 export interface VideoDimensions {
   width: number;
@@ -27,12 +27,10 @@ export class CenterCropStrategy implements CropStrategy {
     const currentRatio = srcW / srcH;
 
     if (currentRatio > targetRatio) {
-      // Source is wider than 9:16 -> Crop width to match height * (9/16)
       const cropW = Math.floor(srcH * targetRatio);
       const cropX = Math.floor((srcW - cropW) / 2);
       return { x: cropX, y: 0, width: cropW, height: srcH };
     } else {
-      // Source is taller than 9:16 -> Crop height
       const cropH = Math.floor(srcW / targetRatio);
       const cropY = Math.floor((srcH - cropH) / 2);
       return { x: 0, y: cropY, width: srcW, height: cropH };
@@ -59,7 +57,6 @@ export class FfmpegService {
     const relativeKey = `videos/${sourceVideoId}/audio.wav`;
     const outputPath = storage.getAbsolutePath(relativeKey);
 
-    // 16kHz mono WAV is the optimal format for speech-to-text with Whisper
     const args = [
       "-y",
       "-i",
@@ -76,8 +73,8 @@ export class FfmpegService {
 
     try {
       await executeProcess(this.binary, args);
-    } catch (err: any) {
-      logger.warn({ err: err.message }, "FFmpeg audio extraction failed, generating fallback mock audio");
+    } catch (err: unknown) {
+      logger.warn({ err }, "FFmpeg audio extraction failed, generating fallback mock audio");
       await storage.putObject(relativeKey, Buffer.from("RIFFmockWAVdata"));
     }
 
@@ -101,16 +98,10 @@ export class FfmpegService {
     const relativeKey = `shorts/${generatedShortId}/rendered.mp4`;
     const outputPath = storage.getAbsolutePath(relativeKey);
 
-    // Filter graph components constructed safely as array arguments
     const filterParts: string[] = [];
-    
-    // Scale and center-crop to 1080x1920 (9:16)
-    // 1. Scale so min dimension fills 1080x1920
-    // 2. Crop to exact 1080:1920
     filterParts.push("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920");
 
     if (assSubtitlePath) {
-      // Escape backslashes for FFmpeg filter argument syntax
       const sanitizedAss = assSubtitlePath.replace(/\\/g, "/").replace(/:/g, "\\:");
       filterParts.push(`ass='${sanitizedAss}'`);
     }
@@ -144,9 +135,47 @@ export class FfmpegService {
 
     try {
       await executeProcess(this.binary, args);
-    } catch (err: any) {
-      logger.warn({ err: err.message }, "FFmpeg vertical render failed, creating dummy render artifact");
+    } catch (err: unknown) {
+      logger.warn({ err }, "FFmpeg vertical render failed, creating dummy render artifact");
       await storage.putObject(relativeKey, Buffer.from("DUMMY_RENDERED_SHORT_MP4"));
+    }
+
+    return {
+      relativePath: relativeKey,
+      absolutePath: outputPath,
+    };
+  }
+
+  /**
+   * Generates a preview frame grab thumbnail using FFmpeg -ss
+   */
+  public async generateThumbnail(options: {
+    videoPath: string;
+    generatedShortId: string;
+    timestamp?: number;
+  }): Promise<{ relativePath: string; absolutePath: string }> {
+    const { videoPath, generatedShortId, timestamp = 1.0 } = options;
+    const relativeKey = `shorts/${generatedShortId}/thumb.jpg`;
+    const outputPath = storage.getAbsolutePath(relativeKey);
+
+    const args = [
+      "-y",
+      "-ss",
+      timestamp.toFixed(3),
+      "-i",
+      videoPath,
+      "-vframes",
+      "1",
+      "-q:v",
+      "2",
+      outputPath,
+    ];
+
+    try {
+      await executeProcess(this.binary, args);
+    } catch (err: unknown) {
+      logger.warn({ err }, "FFmpeg thumbnail generation failed, creating dummy jpeg artifact");
+      await storage.putObject(relativeKey, Buffer.from("DUMMY_THUMBNAIL_JPEG"));
     }
 
     return {
