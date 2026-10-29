@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320">
+  <defs>
+    <!-- Gradients -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0c0c0e"/>
+      <stop offset="50%" stop-color="#141418"/>
+      <stop offset="100%" stop-color="#09090b"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ef4444"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="phoneBorder" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.8"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.3"/>
+    </linearGradient>
+    <linearGradient id="cardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1c1c22" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#111115" stop-opacity="0.9"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="20%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#ef4444" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRight" cx="80%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Background Base -->
+  <rect width="1280" height="320" fill="url(#bgGrad)"/>
+  <rect width="1280" height="320" fill="url(#glow)"/>
+  <rect width="1280" height="320" fill="url(#glowRight)"/>
+
+  <!-- Subtle Grid Pattern Lines -->
+  <line x1="0" y1="80" x2="1280" y2="80" stroke="#27272a" stroke-opacity="0.3" stroke-width="1"/>
+  <line x1="0" y1="160" x2="1280" y2="160" stroke="#27272a" stroke-opacity="0.3" stroke-width="1"/>
+  <line x1="0" y1="240" x2="1280" y2="240" stroke="#27272a" stroke-opacity="0.3" stroke-width="1"/>
+  <line x1="320" y1="0" x2="320" y2="320" stroke="#27272a" stroke-opacity="0.2" stroke-width="1"/>
+  <line x1="640" y1="0" x2="640" y2="320" stroke="#27272a" stroke-opacity="0.2" stroke-width="1"/>
+  <line x1="960" y1="0" x2="960" y2="320" stroke="#27272a" stroke-opacity="0.2" stroke-width="1"/>
+
+  <!-- Brand Decorative Border -->
+  <rect x="0" y="0" width="1280" height="3" fill="url(#accentGrad)"/>
+  <rect x="0" y="317" width="1280" height="3" fill="#27272a"/>
+
+  <!-- LEFT: 9:16 Vertical Phone Frame Graphic -->
+  <g transform="translate(100, 35)">
+    <!-- Outer Phone Glow Shadow -->
+    <rect x="-4" y="-4" width="148" height="258" rx="28" fill="#ef4444" fill-opacity="0.25"/>
+    
+    <!-- Phone Body -->
+    <rect x="0" y="0" width="140" height="250" rx="24" fill="#09090b" stroke="url(#phoneBorder)" stroke-width="2.5"/>
+    
+    <!-- Screen Inner Area -->
+    <rect x="8" y="10" width="124" height="230" rx="18" fill="#18181b"/>
+    
+    <!-- Notch / Dynamic Island -->
+    <rect x="50" y="15" width="40" height="6" rx="3" fill="#27272a"/>
+
+    <!-- Simulated Video Gradient Content in 9:16 -->
+    <rect x="8" y="26" width="124" height="214" rx="14" fill="#27272a" fill-opacity="0.5"/>
+
+    <!-- Play Button Icon Center -->
+    <circle cx="70" cy="118" r="24" fill="url(#accentGrad)" fill-opacity="0.95"/>
+    <polygon points="63,107 83,118 63,129" fill="#ffffff"/>
+
+    <!-- Soundwave lines at bottom of phone -->
+    <rect x="22" y="180" width="5" height="14" rx="2.5" fill="#ef4444"/>
+    <rect x="31" y="172" width="5" height="22" rx="2.5" fill="#f59e0b"/>
+    <rect x="40" y="165" width="5" height="29" rx="2.5" fill="#ffffff"/>
+    <rect x="49" y="170" width="5" height="24" rx="2.5" fill="#ef4444"/>
+    <rect x="58" y="176" width="5" height="18" rx="2.5" fill="#f59e0b"/>
+    <rect x="67" y="162" width="5" height="32" rx="2.5" fill="#ffffff"/>
+    <rect x="76" y="174" width="5" height="20" rx="2.5" fill="#ef4444"/>
+    <rect x="85" y="168" width="5" height="26" rx="2.5" fill="#f59e0b"/>
+    <rect x="94" y="178" width="5" height="16" rx="2.5" fill="#ffffff"/>
+    <rect x="103" y="182" width="5" height="12" rx="2.5" fill="#ef4444"/>
+    <rect x="112" y="186" width="5" height="8" rx="2.5" fill="#f59e0b"/>
+
+    <!-- Karaoke Subtitle Pill simulation -->
+    <rect x="20" y="206" width="100" height="18" rx="4" fill="#000000" fill-opacity="0.7"/>
+    <text x="70" y="219" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="900" fill="#fef08a" text-anchor="middle" letter-spacing="0.5">VIRAL HOOK #1</text>
+  </g>
+
+  <!-- CENTER / RIGHT: Titles and Value Proposition -->
+  <g transform="translate(300, 0)">
+    <!-- Pill Badge: Tech & Purpose -->
+    <g transform="translate(0, 52)">
+      <rect x="0" y="0" width="224" height="26" rx="13" fill="#27272a" stroke="#3f3f46" stroke-width="1"/>
+      <circle cx="14" cy="13" r="5" fill="#22c55e"/>
+      <text x="26" y="17" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#f4f4f5" letter-spacing="0.8">100% TYPESCRIPT MONOREPO</text>
+    </g>
+
+    <!-- Main Title -->
+    <text x="0" y="132" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="44" font-weight="900" fill="#ffffff" letter-spacing="-1">
+      AI YouTube Shorts Generator
+    </text>
+
+    <!-- Tagline -->
+    <text x="0" y="172" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="500" fill="#e4e4e7">
+      Turn long videos into viral Shorts, automatically.
+    </text>
+
+    <!-- Sub-feature Badges Row -->
+    <g transform="translate(0, 206)">
+      <!-- Badge 1: 9-Metric AI -->
+      <g transform="translate(0, 0)">
+        <rect x="0" y="0" width="168" height="34" rx="8" fill="#18181b" stroke="#3f3f46" stroke-width="1"/>
+        <text x="14" y="22" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#f87171">⚡ 9-Metric AI Scoring</text>
+      </g>
+
+      <!-- Badge 2: Whisper -->
+      <g transform="translate(180, 0)">
+        <rect x="0" y="0" width="160" height="34" rx="8" fill="#18181b" stroke="#3f3f46" stroke-width="1"/>
+        <text x="14" y="22" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#fbbf24">🎙️ Whisper Karaoke ASS</text>
+      </g>
+
+      <!-- Badge 3: 9:16 FFmpeg -->
+      <g transform="translate(352, 0)">
+        <rect x="0" y="0" width="154" height="34" rx="8" fill="#18181b" stroke="#3f3f46" stroke-width="1"/>
+        <text x="14" y="22" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#60a5fa">🎬 9:16 FFmpeg Render</text>
+      </g>
+
+      <!-- Badge 4: YouTube API -->
+      <g transform="translate(518, 0)">
+        <rect x="0" y="0" width="170" height="34" rx="8" fill="#18181b" stroke="#3f3f46" stroke-width="1"/>
+        <text x="14" y="22" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4ade80">🚀 YouTube API Direct</text>
+      </g>
+    </g>
+
+    <!-- Tech icons text hint -->
+    <text x="0" y="278" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#71717a" letter-spacing="0.5">
+      REACT 19 • VITE • TAILWIND V4 • EXPRESS 5 • PRISMA • POSTGRESQL • REDIS • BULLMQ • FFMPEG • GROQ
+    </text>
+  </g>
+</svg>
+
