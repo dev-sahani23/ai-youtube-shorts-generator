@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { config } from "../config";
+import { config } from "../config/index.js";
 
 export function encryptToken(plainText: string, secretKey = config.TOKEN_ENCRYPTION_KEY): string {
   const iv = crypto.randomBytes(16);
@@ -20,6 +20,10 @@ export function decryptToken(encryptedData: string, secretKey = config.TOKEN_ENC
   }
 
   const [ivHex, authTagHex, encryptedText] = parts;
+  if (!ivHex || !authTagHex || !encryptedText) {
+    throw new Error("Invalid encrypted token components");
+  }
+
   const iv = Buffer.from(ivHex, "hex");
   const authTag = Buffer.from(authTagHex, "hex");
   const key = crypto.scryptSync(secretKey, "salt", 32);

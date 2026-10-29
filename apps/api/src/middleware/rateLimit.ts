@@ -1,54 +1,75 @@
 import rateLimit from "express-rate-limit";
 import { RedisStore } from "rate-limit-redis";
 import { Redis } from "ioredis";
-import { config } from "../config";
-import { Request } from "express";
+import type { Request } from "express";
+import { config } from "../config/index.js";
 
 let redisClient: Redis | undefined;
 try {
-  redisClient = new Redis(config.REDIS_URL);
-} catch (e) {
-  // Graceful degradation in dev
+  redisClient = new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 });
+} catch {
+  // Graceful fallback to memory store
 }
 
-const createRedisStore = (prefix: string) =>
-  redisClient
-    ? new RedisStore({
-        // @ts-expect-error - ioredis sendCommand type compatibility
-        sendCommand: (...args: string[]) => redisClient!.call(...args),
-        prefix,
-      })
-    : undefined;
+function makeStore(prefix: string) {
+  if (!redisClient || config.NODE_ENV === "test") return undefined;
+  return new RedisStore({
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    sendCommand: async (command: string, ...args: string[]): Promise<any> => {
+      return (redisClient as unknown as { call: (cmd: string, ...a: string[]) => Promise<unknown> }).call(command, ...args);
+    },
+    prefix,
+  });
+}
 
-// Key by session userId; fall back to a fixed string (IP-based keying handled by default)
 const sessionKeyGenerator = (req: Request): string => {
-  return (req.session as any)?.userId || "anon";
+  return req.session?.userId ?? req.ip ?? "anon";
 };
 
 // General API limiter
+const apiStore = makeStore("rl:api:");
 export const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  limit: 300, // 300 requests per 15 min per user
+  windowMs: 15 * 60 * 1000,
+  limit: config.NODE_ENV === "test" ? 10000 : 300,
   standardHeaders: "draft-7",
   legacyHeaders: false,
-  validate: { xForwardedForHeader: false, ip: false },
-  store: createRedisStore("rl:api:"),
+  validate: { xForwardedForHeader: false, default: false },
+  ...(apiStore ? { store: apiStore } : {}),
   keyGenerator: sessionKeyGenerator,
 });
 
-// Stricter limiter for resource-intensive mutations (video submit, re-render, upload)
+// Stricter limiter for heavy mutations
+const heavyStore = makeStore("rl:heavy:");
 export const heavyActionLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  limit: 20, // 20 actions per hour
+  windowMs: 60 * 60 * 1000,
+  limit: config.NODE_ENV === "test" ? 10000 : 30,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: {
     error: {
-      code: "RATE_LIMIT_EXCEEDED",
+      code: "RATE_LIMITED",
       message: "Too many heavy processing requests. Please wait before submitting more videos or renders.",
     },
   },
-  validate: { xForwardedForHeader: false, ip: false },
-  store: createRedisStore("rl:heavy:"),
+  validate: { xForwardedForHeader: false, default: false },
+  ...(heavyStore ? { store: heavyStore } : {}),
+  keyGenerator: sessionKeyGenerator,
+});
+
+// Auth Limiter
+const authStore = makeStore("rl:auth:");
+export const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: config.NODE_ENV === "test" ? 10000 : 20,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    error: {
+      code: "RATE_LIMITED",
+      message: "Too many authentication attempts. Please try again later.",
+    },
+  },
+  validate: { xForwardedForHeader: false, default: false },
+  ...(authStore ? { store: authStore } : {}),
   keyGenerator: sessionKeyGenerator,
 });

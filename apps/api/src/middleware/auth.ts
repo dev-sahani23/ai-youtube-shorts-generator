@@ -1,41 +1,34 @@
-import { Request, Response, NextFunction } from "express";
-import { prisma, User } from "@youtube-short/shared";
-import { UnauthorizedError } from "../lib/errors";
+import type { Request, Response, NextFunction } from "express";
+import { prisma, UnauthorizedError, type UserDTO } from "@youtube-short/shared";
 
-declare module "express-session" {
-  interface SessionData {
-    userId?: string;
-  }
-}
-
-declare global {
-  namespace Express {
-    interface Request {
-      user?: User;
-    }
-  }
-}
-
-export async function authMiddleware(req: Request, _res: Response, next: NextFunction) {
+export async function authMiddleware(req: Request, _res: Response, next: NextFunction): Promise<void> {
   try {
     const userId = req.session?.userId;
     if (!userId) {
-      return next(new UnauthorizedError("Authentication required. Please log in."));
+      next(new UnauthorizedError("Authentication required. Please log in."));
+      return;
     }
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        createdAt: true,
+        updatedAt: true,
+      },
     });
 
     if (!user) {
-      // Invalidate invalid session
       req.session.destroy(() => {});
-      return next(new UnauthorizedError("User account no longer exists."));
+      next(new UnauthorizedError("User account no longer exists."));
+      return;
     }
 
-    req.user = user;
+    req.user = user as UserDTO;
     next();
-  } catch (error) {
+  } catch (error: unknown) {
     next(error);
   }
 }

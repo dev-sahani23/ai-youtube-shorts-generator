@@ -1,20 +1,19 @@
-import { prisma, SourceVideo, GeneratedShort, YouTubeAccount } from "@youtube-short/shared";
-import { ForbiddenError, NotFoundError } from "../lib/errors";
+import { prisma, NotFoundError, type SourceVideo, type GeneratedShort, type YouTubeAccount } from "@youtube-short/shared";
 
 export async function assertSourceVideoOwnership(
   sourceVideoId: string,
   userId: string
 ): Promise<SourceVideo> {
-  const video = await prisma.sourceVideo.findUnique({
-    where: { id: sourceVideoId },
+  const video = await prisma.sourceVideo.findFirst({
+    where: {
+      id: sourceVideoId,
+      userId,
+      deletedAt: null,
+    },
   });
 
   if (!video) {
-    throw new NotFoundError(`SourceVideo with ID ${sourceVideoId} not found`);
-  }
-
-  if (video.userId !== userId) {
-    throw new ForbiddenError("You do not have permission to access this video");
+    throw new NotFoundError("Source video not found");
   }
 
   return video;
@@ -24,17 +23,24 @@ export async function assertShortOwnership(
   shortId: string,
   userId: string
 ): Promise<GeneratedShort & { sourceVideo: SourceVideo }> {
-  const short = await prisma.generatedShort.findUnique({
-    where: { id: shortId },
-    include: { sourceVideo: true },
+  const short = await prisma.generatedShort.findFirst({
+    where: {
+      id: shortId,
+      deletedAt: null,
+      sourceVideo: {
+        userId,
+        deletedAt: null,
+      },
+    },
+    include: {
+      sourceVideo: true,
+      subtitleTrack: true,
+      clipCandidate: true,
+    },
   });
 
   if (!short) {
-    throw new NotFoundError(`GeneratedShort with ID ${shortId} not found`);
-  }
-
-  if (short.sourceVideo.userId !== userId) {
-    throw new ForbiddenError("You do not have permission to access this Short");
+    throw new NotFoundError("Short not found");
   }
 
   return short;
@@ -44,16 +50,15 @@ export async function assertYouTubeAccountOwnership(
   accountId: string,
   userId: string
 ): Promise<YouTubeAccount> {
-  const account = await prisma.youTubeAccount.findUnique({
-    where: { id: accountId },
+  const account = await prisma.youTubeAccount.findFirst({
+    where: {
+      id: accountId,
+      userId,
+    },
   });
 
   if (!account) {
-    throw new NotFoundError(`youTubeAccount with ID ${accountId} not found`);
-  }
-
-  if (account.userId !== userId) {
-    throw new ForbiddenError("You do not have permission to access this YouTube account");
+    throw new NotFoundError("YouTube account not found");
   }
 
   return account;
