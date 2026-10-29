@@ -68,6 +68,7 @@ model YouTubeAccount {
   tokenExpiry           DateTime?
   scopes                String[]
   isConnected           Boolean     @default(true)
+  needsReauth           Boolean     @default(false)
   uploadJobs            UploadJob[]
   createdAt             DateTime    @default(now())
   updatedAt             DateTime    @updatedAt
@@ -77,28 +78,30 @@ model YouTubeAccount {
 }
 
 model SourceVideo {
-  id                     String           @id @default(uuid())
-  userId                 String
-  user                   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  youtubeUrl             String
-  youtubeVideoId         String
-  title                  String?
-  duration               Float?
-  width                  Int?
-  height                 Int?
-  ownershipConfirmed     Boolean          @default(false)
-  storagePath            String?
-  audioStoragePath       String?
-  status                 ProcessingStatus @default(QUEUED)
-  processingJobs         ProcessingJob[]
-  transcript             Transcript?
-  clipCandidates         ClipCandidate[]
-  generatedShorts        GeneratedShort[]
-  createdAt              DateTime         @default(now())
-  updatedAt              DateTime         @updatedAt
+  id                 String           @id @default(uuid())
+  userId             String
+  user               User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  youtubeUrl         String
+  youtubeVideoId     String
+  title              String?
+  duration           Float?
+  width              Int?
+  height             Int?
+  ownershipConfirmed Boolean          @default(false)
+  storagePath        String?
+  audioStoragePath   String?
+  status             ProcessingStatus @default(QUEUED)
+  deletedAt          DateTime?
+  processingJobs     ProcessingJob[]
+  transcript         Transcript?
+  clipCandidates     ClipCandidate[]
+  generatedShorts    GeneratedShort[]
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
 
-  @@index([userId])
-  @@index([youtubeVideoId])
+  @@unique([youtubeVideoId, userId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status])
 }
 
 model Transcript {
@@ -144,7 +147,7 @@ model ProcessingJob {
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 
-  @@index([sourceVideoId])
+  @@index([sourceVideoId, status])
   @@index([status])
 }
 
@@ -172,7 +175,7 @@ model ClipCandidate {
   createdAt          DateTime        @default(now())
   updatedAt          DateTime        @updatedAt
 
-  @@index([sourceVideoId])
+  @@index([sourceVideoId, overallScore(sort: Desc)])
   @@index([selected])
 }
 
@@ -191,12 +194,14 @@ model GeneratedShort {
   thumbnailPath   String?
   status          ShortStatus    @default(DRAFT)
   renderIsStale   Boolean        @default(false)
+  version         Int            @default(0)
+  deletedAt       DateTime?
   subtitleTrack   SubtitleTrack?
   uploadJobs      UploadJob[]
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
-  @@index([sourceVideoId])
+  @@index([sourceVideoId, status])
   @@index([status])
 }
 
@@ -229,5 +234,5 @@ model UploadJob {
 
   @@index([generatedShortId])
   @@index([youtubeAccountId])
-  @@index([status])
+  @@index([status, updatedAt])
 }
