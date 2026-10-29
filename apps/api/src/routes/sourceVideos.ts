@@ -125,15 +125,110 @@ router.post(
         throw new ValidationError("Could not extract a valid 11-character YouTube video ID");
       }
 
-      // Check if user already submitted this video
+      // Check if user already submitted this video (including soft-deleted or previously failed)
       const existing = await prisma.sourceVideo.findFirst({
-        where: { youtubeVideoId, userId, deletedAt: null },
+        where: { youtubeVideoId, userId },
+        include: {
+          processingJobs: {
+            orderBy: { createdAt: "desc" },
+            take: 1,
+          },
+        },
       });
 
       if (existing) {
-        throw new ConflictError("You have already submitted this video for processing", {
-          sourceVideoId: existing.id,
+        // Case 1: Video was soft-deleted, restore and re-queue it
+        if (existing.deletedAt !== null) {
+          const restored = await prisma.sourceVideo.update({
+            where: { id: existing.id },
+            data: {
+              deletedAt: null,
+              status: ProcessingStatus.QUEUED,
+              ownershipConfirmed,
+              processingJobs: {
+                create: {
+                  status: ProcessingStatus.QUEUED,
+                  currentStage: "QUEUED",
+                  progress: 0,
+                },
+              },
+            },
+            include: {
+              processingJobs: {
+                orderBy: { createdAt: "desc" },
+                take: 1,
+              },
+            },
+          });
+
+          const processingJob = restored.processingJobs[0];
+          await queues.download.add(
+            "download",
+            {
+              sourceVideoId: restored.id,
+              youtubeUrl,
+              processingJobId: processingJob?.id,
+            },
+            { attempts: 3, backoff: { type: "exponential", delay: 2000 } }
+          );
+
+          res.status(200).json({
+            message: "Restored deleted video and re-queued processing",
+            id: restored.id,
+            sourceVideo: restored,
+          });
+          return;
+        }
+
+        // Case 2: Video was previously FAILED - automatically re-queue it
+        if (existing.status === ProcessingStatus.FAILED) {
+          const updated = await prisma.sourceVideo.update({
+            where: { id: existing.id },
+            data: {
+              status: ProcessingStatus.QUEUED,
+              ownershipConfirmed,
+              processingJobs: {
+                create: {
+                  status: ProcessingStatus.QUEUED,
+                  currentStage: "QUEUED",
+                  progress: 0,
+                },
+              },
+            },
+            include: {
+              processingJobs: {
+                orderBy: { createdAt: "desc" },
+                take: 1,
+              },
+            },
+          });
+
+          const processingJob = updated.processingJobs[0];
+          await queues.download.add(
+            "download",
+            {
+              sourceVideoId: updated.id,
+              youtubeUrl,
+              processingJobId: processingJob?.id,
+            },
+            { attempts: 3, backoff: { type: "exponential", delay: 2000 } }
+          );
+
+          res.status(200).json({
+            message: "Re-started processing for previously failed video",
+            id: updated.id,
+            sourceVideo: updated,
+          });
+          return;
+        }
+
+        // Case 3: Video is already active or completed - return existing video so user is redirected to tracker
+        res.status(200).json({
+          message: "Video is already registered in your library",
+          id: existing.id,
+          sourceVideo: existing,
         });
+        return;
       }
 
       // Create SourceVideo and initial ProcessingJob atomically
