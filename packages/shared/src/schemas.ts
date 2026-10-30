@@ -1,11 +1,38 @@
 import { z } from "zod";
-import { ProcessingStatus, UploadStatus, ShortStatus, Role } from "@prisma/client";
 import { IllegalStateTransitionError } from "./errors.js";
 
 // ==========================================
 // 1. Enums as const & Derived Types
 // ==========================================
-export const ProcessingStatusConst = {
+export const BoundaryType = {
+  SENTENCE: "SENTENCE",
+  TOPIC_SHIFT: "TOPIC_SHIFT",
+  PAUSE: "PAUSE",
+  SCENE_CUT: "SCENE_CUT",
+  MODEL_PICK: "MODEL_PICK",
+} as const;
+export type BoundaryType = (typeof BoundaryType)[keyof typeof BoundaryType];
+
+export const SubtitleAnimation = {
+  NONE: "NONE",
+  FADE: "FADE",
+  POP: "POP",
+  SLIDE_UP: "SLIDE_UP",
+  TYPEWRITER: "TYPEWRITER",
+  BOUNCE: "BOUNCE",
+  KARAOKE_SWEEP: "KARAOKE_SWEEP",
+} as const;
+export type SubtitleAnimation = (typeof SubtitleAnimation)[keyof typeof SubtitleAnimation];
+
+export const ShortTransition = {
+  NONE: "NONE",
+  FADE: "FADE",
+  CROSSFADE: "CROSSFADE",
+  ZOOM_PUNCH: "ZOOM_PUNCH",
+} as const;
+export type ShortTransition = (typeof ShortTransition)[keyof typeof ShortTransition];
+
+export const ProcessingStatus = {
   QUEUED: "QUEUED",
   DOWNLOADING: "DOWNLOADING",
   EXTRACTING_AUDIO: "EXTRACTING_AUDIO",
@@ -19,9 +46,9 @@ export const ProcessingStatusConst = {
   PUBLISHED: "PUBLISHED",
   FAILED: "FAILED",
 } as const;
-export type ProcessingStatusType = (typeof ProcessingStatusConst)[keyof typeof ProcessingStatusConst];
+export type ProcessingStatus = (typeof ProcessingStatus)[keyof typeof ProcessingStatus];
 
-export const ShortStatusConst = {
+export const ShortStatus = {
   DRAFT: "DRAFT",
   RENDERING: "RENDERING",
   READY: "READY",
@@ -30,21 +57,21 @@ export const ShortStatusConst = {
   PUBLISHED: "PUBLISHED",
   FAILED: "FAILED",
 } as const;
-export type ShortStatusType = (typeof ShortStatusConst)[keyof typeof ShortStatusConst];
+export type ShortStatus = (typeof ShortStatus)[keyof typeof ShortStatus];
 
-export const UploadStatusConst = {
+export const UploadStatus = {
   PENDING: "PENDING",
   UPLOADING: "UPLOADING",
   PUBLISHED: "PUBLISHED",
   FAILED: "FAILED",
 } as const;
-export type UploadStatusType = (typeof UploadStatusConst)[keyof typeof UploadStatusConst];
+export type UploadStatus = (typeof UploadStatus)[keyof typeof UploadStatus];
 
-export const RoleConst = {
+export const Role = {
   USER: "USER",
   ADMIN: "ADMIN",
 } as const;
-export type RoleType = (typeof RoleConst)[keyof typeof RoleConst];
+export type Role = (typeof Role)[keyof typeof Role];
 
 // ==========================================
 // 2. Legal State Transitions & State Machine
@@ -126,23 +153,104 @@ export function calculateCandidateOverallScore(scores: {
 }
 
 // ==========================================
-// 4. Subtitle Style Config Schema
+// 4. Adaptive Clips, Subtitles & Render Schemas
 // ==========================================
+export const ClipWindowSchema = z
+  .object({
+    startMs: z.number().int().nonnegative(),
+    endMs: z.number().int().nonnegative(),
+    hookText: z.string(),
+    topicSummary: z.string(),
+    selectionReason: z.string(),
+    startBoundary: z.nativeEnum(BoundaryType),
+    endBoundary: z.nativeEnum(BoundaryType),
+    completenessScore: z.number().min(0).max(1),
+    predictedRetention: z.number().min(0).max(1),
+  })
+  .refine((w) => w.endMs > w.startMs, {
+    message: "endMs must be greater than startMs",
+  });
+export type ClipWindow = z.infer<typeof ClipWindowSchema>;
+
+export const SubtitleWordSchema = z.object({
+  text: z.string(),
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().nonnegative(),
+  emphasis: z.boolean().default(false),
+});
+export type SubtitleWord = z.infer<typeof SubtitleWordSchema>;
+
+export const SubtitleChunkSchema = z.object({
+  index: z.number().int().nonnegative(),
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().nonnegative(),
+  lines: z.array(z.string()).min(1).max(2),
+  words: z.array(SubtitleWordSchema),
+});
+export type SubtitleChunk = z.infer<typeof SubtitleChunkSchema>;
+
+export const SubtitleStyleSchema = z.object({
+  fontFamily: z.string().default("Montserrat-Bold"),
+  fontSizePx: z.number().positive().default(38),
+  primaryColor: z.string().default("&H00FFFFFF"),
+  highlightColor: z.string().default("&H0000FFFF"),
+  outlineColor: z.string().default("&H00000000"),
+  outlineWidth: z.number().nonnegative().default(3),
+  shadow: z.number().nonnegative().default(1),
+  alignment: z.number().int().min(1).max(9).default(2),
+  marginV: z.number().nonnegative().default(480),
+  uppercase: z.boolean().default(true),
+  animation: z.nativeEnum(SubtitleAnimation).default(SubtitleAnimation.KARAOKE_SWEEP),
+  animationInMs: z.number().nonnegative().default(150),
+  animationOutMs: z.number().nonnegative().default(150),
+  maxWordsPerChunk: z.number().int().positive().default(4),
+  maxCharsPerLine: z.number().int().positive().default(18),
+  preset: z.string().default("karaoke-neon"),
+});
+export type SubtitleStyle = z.infer<typeof SubtitleStyleSchema>;
+
+export const CropModeSchema = z.enum(["center", "blur-background"]);
+export type CropMode = z.infer<typeof CropModeSchema>;
+
+export const ClipSegmentSchema = z.object({
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().nonnegative(),
+  label: z.string().optional(),
+});
+export type ClipSegment = z.infer<typeof ClipSegmentSchema>;
+
+export const RenderPlanSchema = z.object({
+  segments: z.array(ClipSegmentSchema).min(1),
+  transition: z.nativeEnum(ShortTransition).default(ShortTransition.FADE),
+  trimSilence: z.boolean().default(false),
+  hookOverlayText: z.string().optional(),
+  crop: CropModeSchema.default("center"),
+});
+export type RenderPlan = z.infer<typeof RenderPlanSchema>;
+
 export const SubtitleStyleConfigSchema = z.object({
   fontFamily: z.string().default("Montserrat-Bold"),
   fontSize: z.number().int().min(12).max(120).default(38),
+  fontSizePx: z.number().positive().optional(),
   primaryColor: z.string().default("&H00FFFFFF"),
   highlightColor: z.string().default("&H0000FFFF"),
   outlineColor: z.string().default("&H00000000"),
   outlineWidth: z.number().min(0).max(10).default(3),
+  shadow: z.number().nonnegative().default(1),
   backColor: z.string().default("&H80000000"),
   position: z.enum(["center", "bottom", "top"]).default("bottom"),
   alignment: z.number().int().min(1).max(9).default(2),
-  marginV: z.number().int().min(0).max(500).default(220),
+  marginV: z.number().int().min(0).max(1000).default(480),
   marginH: z.number().int().min(0).max(500).default(60),
   maxLines: z.number().int().min(1).max(3).default(2),
-  maxCharsPerLine: z.number().int().min(10).max(40).default(24),
+  maxCharsPerLine: z.number().int().min(10).max(40).default(18),
+  maxWordsPerChunk: z.number().int().min(1).max(12).default(4),
   karaokeEffect: z.boolean().default(true),
+  uppercase: z.boolean().default(true),
+  animation: z.nativeEnum(SubtitleAnimation).default(SubtitleAnimation.KARAOKE_SWEEP),
+  animationInMs: z.number().nonnegative().default(150),
+  animationOutMs: z.number().nonnegative().default(150),
+  preset: z.string().default("karaoke-neon"),
 });
 export type SubtitleStyleConfig = z.infer<typeof SubtitleStyleConfigSchema>;
 
@@ -166,14 +274,36 @@ export const UpdateShortRequestSchema = z.object({
   hashtags: z.array(z.string()).optional(),
   startTime: z.number().min(0).optional(),
   endTime: z.number().min(0).optional(),
+  startMs: z.number().int().nonnegative().optional(),
+  endMs: z.number().int().nonnegative().optional(),
+  transition: z.nativeEnum(ShortTransition).optional(),
+  trimSilence: z.boolean().optional(),
+  hookOverlayText: z.string().nullable().optional(),
   subtitleStyle: SubtitleStyleConfigSchema.partial().optional(),
+  style: SubtitleStyleSchema.partial().optional(),
 });
 export type UpdateShortRequest = z.infer<typeof UpdateShortRequestSchema>;
 
 export const RenderShortRequestSchema = z.object({
   forceRerender: z.boolean().optional().default(false),
+  plan: RenderPlanSchema.optional(),
 });
 export type RenderShortRequest = z.infer<typeof RenderShortRequestSchema>;
+
+export const SuggestBoundsRequestSchema = z.object({
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().nonnegative(),
+});
+export type SuggestBoundsRequest = z.infer<typeof SuggestBoundsRequestSchema>;
+
+export const SuggestBoundsResponseSchema = z.object({
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().nonnegative(),
+  startBoundary: z.nativeEnum(BoundaryType),
+  endBoundary: z.nativeEnum(BoundaryType),
+  reason: z.string(),
+});
+export type SuggestBoundsResponse = z.infer<typeof SuggestBoundsResponseSchema>;
 
 export const ApproveShortRequestSchema = z.object({
   approved: z.boolean().default(true),
@@ -278,7 +408,18 @@ export const ClipCandidateDTOSchema = z.object({
   sourceVideoId: z.string().uuid(),
   startTime: z.number(),
   endTime: z.number(),
+  startMs: z.number().int().default(0),
+  endMs: z.number().int().default(0),
+  durationMs: z.number().int().default(0),
   duration: z.number().optional(),
+  hookText: z.string().default(""),
+  topicSummary: z.string().default(""),
+  selectionReason: z.string().default(""),
+  startBoundary: z.nativeEnum(BoundaryType).default(BoundaryType.SENTENCE),
+  endBoundary: z.nativeEnum(BoundaryType).default(BoundaryType.SENTENCE),
+  completenessScore: z.number().default(0),
+  predictedRetention: z.number().default(0),
+  segments: z.unknown().nullable().optional(),
   transcriptText: z.string(),
   reasoning: z.string().nullable(),
   hookStrength: z.number(),
@@ -300,6 +441,11 @@ export type ClipCandidateDTO = z.infer<typeof ClipCandidateDTOSchema>;
 export const SubtitleTrackDTOSchema = z.object({
   id: z.string().uuid(),
   generatedShortId: z.string().uuid(),
+  preset: z.string().default("karaoke-neon"),
+  animation: z.nativeEnum(SubtitleAnimation).default(SubtitleAnimation.KARAOKE_SWEEP),
+  chunkCount: z.number().int().default(0),
+  chunks: z.unknown().nullable().optional(),
+  emphasisWords: z.unknown().nullable().optional(),
   styleConfig: SubtitleStyleConfigSchema,
   srtPath: z.string().nullable(),
   assPath: z.string().nullable(),
@@ -329,7 +475,11 @@ export const GeneratedShortDTOSchema = z.object({
   hashtags: z.array(z.string()),
   startTime: z.number(),
   endTime: z.number(),
-  durationMs: z.number().optional(),
+  durationMs: z.number().int().default(0),
+  transition: z.nativeEnum(ShortTransition).default(ShortTransition.FADE),
+  trimSilence: z.boolean().default(false),
+  hookOverlayText: z.string().nullable().optional(),
+  needsRerender: z.boolean().default(false),
   storagePath: z.string().nullable(),
   thumbnailPath: z.string().nullable(),
   status: z.nativeEnum(ShortStatus),

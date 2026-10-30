@@ -44,6 +44,31 @@ enum ShortStatus {
   FAILED
 }
 
+enum BoundaryType {
+  SENTENCE
+  TOPIC_SHIFT
+  PAUSE
+  SCENE_CUT
+  MODEL_PICK
+}
+
+enum SubtitleAnimation {
+  NONE
+  FADE
+  POP
+  SLIDE_UP
+  TYPEWRITER
+  BOUNCE
+  KARAOKE_SWEEP
+}
+
+enum ShortTransition {
+  NONE
+  FADE
+  CROSSFADE
+  ZOOM_PUNCH
+}
+
 model User {
   id              String           @id @default(uuid())
   email           String           @unique
@@ -157,6 +182,17 @@ model ClipCandidate {
   sourceVideo        SourceVideo     @relation(fields: [sourceVideoId], references: [id], onDelete: Cascade)
   startTime          Float
   endTime            Float
+  startMs            Int             @default(0)
+  endMs              Int             @default(0)
+  durationMs         Int             @default(0)
+  hookText           String          @default("")
+  topicSummary       String          @default("")
+  selectionReason    String          @default("")
+  startBoundary      BoundaryType    @default(SENTENCE)
+  endBoundary        BoundaryType    @default(SENTENCE)
+  completenessScore  Float           @default(0)
+  predictedRetention Float           @default(0)
+  segments           Json?
   transcriptText     String
   reasoning          String?
   hookStrength       Float           @default(0)
@@ -180,40 +216,50 @@ model ClipCandidate {
 }
 
 model GeneratedShort {
-  id              String         @id @default(uuid())
+  id              String          @id @default(uuid())
   sourceVideoId   String
-  sourceVideo     SourceVideo    @relation(fields: [sourceVideoId], references: [id], onDelete: Cascade)
-  clipCandidateId String?        @unique
-  clipCandidate   ClipCandidate? @relation(fields: [clipCandidateId], references: [id], onDelete: SetNull)
+  sourceVideo     SourceVideo     @relation(fields: [sourceVideoId], references: [id], onDelete: Cascade)
+  clipCandidateId String?         @unique
+  clipCandidate   ClipCandidate?  @relation(fields: [clipCandidateId], references: [id], onDelete: SetNull)
   title           String
   description     String
   hashtags        String[]
   startTime       Float
   endTime         Float
+  durationMs      Int             @default(0)
+  transition      ShortTransition @default(FADE)
+  trimSilence     Boolean         @default(false)
+  hookOverlayText String?
+  needsRerender   Boolean         @default(false)
   storagePath     String?
   thumbnailPath   String?
-  status          ShortStatus    @default(DRAFT)
-  renderIsStale   Boolean        @default(false)
-  version         Int            @default(0)
+  status          ShortStatus     @default(DRAFT)
+  renderIsStale   Boolean         @default(false)
+  version         Int             @default(0)
   deletedAt       DateTime?
   subtitleTrack   SubtitleTrack?
   uploadJobs      UploadJob[]
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   @@index([sourceVideoId, status])
   @@index([status])
 }
 
 model SubtitleTrack {
-  id               String         @id @default(uuid())
-  generatedShortId String         @unique
-  generatedShort   GeneratedShort @relation(fields: [generatedShortId], references: [id], onDelete: Cascade)
+  id               String            @id @default(uuid())
+  generatedShortId String            @unique
+  generatedShort   GeneratedShort    @relation(fields: [generatedShortId], references: [id], onDelete: Cascade)
+  preset           String            @default("karaoke-neon")
+  animation        SubtitleAnimation @default(KARAOKE_SWEEP)
+  chunkCount       Int               @default(0)
+  chunks           Json?
+  emphasisWords    Json?
   styleConfig      Json
   srtPath          String?
   assPath          String?
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   @@index([generatedShortId])
 }

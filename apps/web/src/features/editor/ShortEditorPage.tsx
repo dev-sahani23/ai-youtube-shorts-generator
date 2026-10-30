@@ -14,8 +14,11 @@ import {
   ArrowLeft,
   AlertCircle,
   Scissors,
+  Eye,
+  Film,
+  Volume2,
+  Wand2,
 } from "lucide-react";
-import { YoutubeIcon } from "../../components/icons/YoutubeIcon.js";
 import { apiClient } from "../../lib/api-client.js";
 import { queryKeys } from "../../lib/query-keys.js";
 import { Button } from "../../components/ui/button.js";
@@ -35,8 +38,14 @@ import { formatDuration } from "../../lib/utils.js";
 import type {
   GeneratedShortDTO,
   SubtitlePreset,
-  SubtitleStyleConfig,
+  SubtitleStyle,
+  SubtitleChunk,
   YouTubeAccountDTO,
+} from "@youtube-short/shared";
+import {
+  SubtitleAnimation,
+  ShortTransition,
+  clipConfig,
 } from "@youtube-short/shared";
 
 export function ShortEditorPage() {
@@ -53,24 +62,37 @@ export function ShortEditorPage() {
   const [tagInput, setTagInput] = React.useState("");
   const [startTime, setStartTime] = React.useState(0);
   const [endTime, setEndTime] = React.useState(30);
-  const [styleConfig, setStyleConfig] = React.useState<SubtitleStyleConfig>({
+
+  // Ghost range suggested by AI boundary snapping
+  const [ghostRange, setGhostRange] = React.useState<{ start: number; end: number; reason?: string } | null>(null);
+
+  // Transitions & silence trimming
+  const [transition, setTransition] = React.useState<ShortTransition>(ShortTransition.FADE);
+  const [trimSilence, setTrimSilence] = React.useState(false);
+  const [hookOverlayText, setHookOverlayText] = React.useState("");
+  const [showSafeZones, setShowSafeZones] = React.useState(false);
+
+  // Subtitle styling
+  const [styleConfig, setStyleConfig] = React.useState<SubtitleStyle>({
     fontFamily: "Montserrat-Bold",
-    fontSize: 38,
+    fontSizePx: 38,
     primaryColor: "&H00FFFFFF",
-    highlightColor: "&H0000FFFF",
+    highlightColor: "&H0000E5FF",
     outlineColor: "&H00000000",
-    outlineWidth: 3,
-    backColor: "&H80000000",
-    position: "bottom",
+    outlineWidth: 4,
+    shadow: 2,
     alignment: 2,
-    marginV: 220,
-    marginH: 60,
-    maxLines: 2,
-    maxCharsPerLine: 24,
-    karaokeEffect: true,
+    marginV: 480,
+    uppercase: true,
+    animation: SubtitleAnimation.KARAOKE_SWEEP,
+    animationInMs: 150,
+    animationOutMs: 150,
+    maxWordsPerChunk: 4,
+    maxCharsPerLine: 18,
+    preset: "karaoke-neon",
   });
 
-  const [activeTab, setActiveTab] = React.useState<"style" | "metadata">("style");
+  const [activeTab, setActiveTab] = React.useState<"subtitles" | "transitions" | "metadata">("subtitles");
   const [uploadModalOpen, setUploadModalOpen] = React.useState(false);
   const [statusMessage, setStatusMessage] = React.useState<{ type: "success" | "error"; text: string } | null>(null);
 
@@ -84,6 +106,18 @@ export function ShortEditorPage() {
   });
 
   const short = shortData?.short ?? (shortData as unknown as GeneratedShortDTO);
+
+  // Fetch Subtitle Chunks for live preview
+  const { data: subtitleData } = useQuery<{
+    style: SubtitleStyle;
+    chunks: SubtitleChunk[];
+    animation: SubtitleAnimation;
+    preset: string;
+  }>({
+    queryKey: ["shorts", id, "subtitles"],
+    queryFn: () => apiClient.get(`/api/shorts/${id}/subtitles`),
+    enabled: !!id,
+  });
 
   // Fetch Subtitle Presets
   const { data: presetsData } = useQuery<{ presets: SubtitlePreset[] }>({
@@ -105,10 +139,14 @@ export function ShortEditorPage() {
       setHashtags(short.hashtags || []);
       setStartTime(short.startTime);
       setEndTime(short.endTime);
+      setTransition(short.transition || ShortTransition.FADE);
+      setTrimSilence(Boolean(short.trimSilence));
+      setHookOverlayText(short.hookOverlayText || short.clipCandidate?.hookText || "");
+
       if (short.subtitleTrack?.styleConfig) {
         setStyleConfig((prev) => ({
           ...prev,
-          ...(short.subtitleTrack?.styleConfig as unknown as Partial<SubtitleStyleConfig>),
+          ...(short.subtitleTrack?.styleConfig as unknown as Partial<SubtitleStyle>),
         }));
       }
     }
@@ -118,7 +156,6 @@ export function ShortEditorPage() {
   const handleTimeUpdate = () => {
     if (videoRef.current) {
       setCurrentTime(videoRef.current.currentTime);
-      // Loop within trimmed range
       if (videoRef.current.currentTime >= endTime) {
         videoRef.current.currentTime = startTime;
         if (!isPlaying) {
@@ -174,30 +211,72 @@ export function ShortEditorPage() {
         title,
         description,
         hashtags,
-        startTime,
-        endTime,
+        startMs: Math.round(startTime * 1000),
+        endMs: Math.round(endTime * 1000),
+        transition,
+        trimSilence,
+        hookOverlayText,
         subtitleStyle: styleConfig,
       });
       return res.short;
     },
     onSuccess: () => {
-      setStatusMessage({ type: "success", text: "Draft saved successfully." });
+      setStatusMessage({ type: "success", text: "Draft changes saved. Re-render when ready to update video." });
       queryClient.invalidateQueries({ queryKey: queryKeys.shorts.detail(id!) });
+      queryClient.invalidateQueries({ queryKey: ["shorts", id, "subtitles"] });
     },
     onError: (err: unknown) => {
       setStatusMessage({ type: "error", text: err instanceof Error ? err.message : "Save failed" });
     },
   });
 
+  const updateSubtitlesMutation = useMutation({
+    mutationFn: async (style: SubtitleStyle) => {
+      const res = await apiClient.put<{ message: string }>(`/api/shorts/${id}/subtitles`, style);
+      return res;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["shorts", id, "subtitles"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.shorts.detail(id!) });
+    },
+  });
+
+  const snapBoundsMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiClient.post<{
+        startMs: number;
+        endMs: number;
+        startBoundary: string;
+        endBoundary: string;
+        reason: string;
+      }>(`/api/shorts/${id}/suggest-bounds`, {
+        startMs: Math.round(startTime * 1000),
+        endMs: Math.round(endTime * 1000),
+      });
+      return res;
+    },
+    onSuccess: (data) => {
+      const newStart = data.startMs / 1000;
+      const newEnd = data.endMs / 1000;
+      setGhostRange({ start: newStart, end: newEnd, reason: data.reason });
+      setStartTime(newStart);
+      setEndTime(newEnd);
+      setStatusMessage({ type: "success", text: `Snapped: ${data.reason}` });
+    },
+    onError: (err: unknown) => {
+      setStatusMessage({ type: "error", text: err instanceof Error ? err.message : "Snap failed" });
+    },
+  });
+
   const renderMutation = useMutation({
     mutationFn: async () => {
       const res = await apiClient.post<{ message: string; version: number }>(`/api/shorts/${id}/render`, {
-        version: short?.version ?? 0,
+        forceRerender: true,
       });
       return res;
     },
     onSuccess: () => {
-      setStatusMessage({ type: "success", text: "Re-render queued. Video will refresh when processing finishes." });
+      setStatusMessage({ type: "success", text: "Render enqueued. Video will update once processing completes." });
       queryClient.invalidateQueries({ queryKey: queryKeys.shorts.detail(id!) });
     },
     onError: (err: unknown) => {
@@ -216,35 +295,15 @@ export function ShortEditorPage() {
     },
   });
 
-  const uploadMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiClient.post<{ uploadJobId: string; status: string }>(`/api/shorts/${id}/upload`);
-      return res;
-    },
-    onSuccess: () => {
-      setUploadModalOpen(false);
-      setStatusMessage({ type: "success", text: "YouTube upload dispatched to background queue!" });
-      queryClient.invalidateQueries({ queryKey: queryKeys.shorts.detail(id!) });
-    },
-    onError: (err: unknown) => {
-      setStatusMessage({ type: "error", text: err instanceof Error ? err.message : "Upload dispatch failed" });
-    },
-  });
-
-  // Hashtag chip management
-  const addHashtag = () => {
-    const clean = tagInput.trim().replace(/^#/, "");
-    if (clean && !hashtags.includes(`#${clean}`)) {
-      setHashtags([...hashtags, `#${clean}`]);
-      setTagInput("");
-    }
-  };
-
-  const removeHashtag = (tag: string) => {
-    setHashtags(hashtags.filter((t) => t !== tag));
-  };
-
   const duration = Math.round(endTime - startTime);
+  const isTooShort = duration < clipConfig.MIN_SHORT_MS / 1000;
+  const isTooLong = duration > clipConfig.MAX_SHORT_MS / 1000;
+
+  // Active Subtitle Chunk for live preview
+  const currentMs = Math.round((currentTime - startTime) * 1000);
+  const activeChunk = subtitleData?.chunks?.find(
+    (c) => currentMs >= c.startMs && currentMs <= c.endMs
+  );
 
   return (
     <div className="max-w-7xl mx-auto space-y-4">
@@ -264,9 +323,12 @@ export function ShortEditorPage() {
               <Badge variant={short?.status === "PUBLISHED" ? "success" : short?.status === "APPROVED" ? "info" : "secondary"}>
                 {short?.status || "DRAFT"}
               </Badge>
+              <Badge variant="outline" className="text-xs font-mono text-cyan-300 border-cyan-800 bg-cyan-950/30">
+                {duration}s
+              </Badge>
             </div>
             <p className="text-xs text-zinc-400">
-              Duration: {duration}s (YouTube Shorts requires 15s - 60s)
+              Adaptive length moment &bull; Setup ➔ Payoff complete arc
             </p>
           </div>
         </div>
@@ -320,6 +382,24 @@ export function ShortEditorPage() {
         </div>
       </div>
 
+      {/* Re-render Needed Banner */}
+      {(short?.needsRerender || short?.renderIsStale) && (
+        <div className="flex items-center justify-between p-3 rounded-lg bg-amber-950/40 border border-amber-800/80 text-amber-200 text-xs">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-amber-400" />
+            <span>Trim, subtitle, or transition settings were modified. Re-render to burn changes into final video.</span>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => renderMutation.mutate()}
+            className="h-7 text-xs border-amber-700 text-amber-300 hover:bg-amber-900/50"
+          >
+            Re-render Now
+          </Button>
+        </div>
+      )}
+
       {statusMessage && (
         <div
           className={`flex items-center gap-2 p-3 rounded-lg text-xs ${
@@ -342,10 +422,9 @@ export function ShortEditorPage() {
 
       {/* Editor Body Grid: Left Preview + Right Customizer */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: 9:16 Video Canvas Player & Trimmer (7 cols) */}
+        {/* Left Column: 9:16 Video Player with Live Animated Subtitles Preview & Safe Zone Overlay */}
         <div className="lg:col-span-7 space-y-4">
           <Card className="border-zinc-800 bg-zinc-900/80 overflow-hidden flex flex-col items-center p-4">
-            {/* 9:16 Vertical Video Frame with Simulated Subtitle Overlay */}
             <div className="relative aspect-[9/16] w-full max-w-[340px] bg-black rounded-xl overflow-hidden shadow-2xl border border-zinc-800 group" data-testid="short-player">
               <video
                 ref={videoRef}
@@ -360,31 +439,86 @@ export function ShortEditorPage() {
                 playsInline
               />
 
-              {/* Real-time Subtitle CSS Overlay */}
-              <div
-                className={`absolute inset-x-4 pointer-events-none transition-all flex flex-col items-center text-center ${
-                  styleConfig.position === "top"
-                    ? "top-10"
-                    : styleConfig.position === "center"
-                    ? "top-1/2 -translate-y-1/2"
-                    : "bottom-14"
-                }`}
-              >
-                <div
-                  style={{
-                    fontSize: `${styleConfig.fontSize ? styleConfig.fontSize / 2.2 : 18}px`,
-                    fontFamily: styleConfig.fontFamily?.includes("Montserrat") ? "Montserrat, sans-serif" : "Impact, sans-serif",
-                    fontWeight: 800,
-                    textTransform: "uppercase",
-                    color: "#FFFFFF",
-                    textShadow: "2px 2px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 0 3px 6px rgba(0,0,0,0.8)",
-                    letterSpacing: "0.05em",
-                    lineHeight: 1.2,
-                  }}
-                  className="px-3 py-1 rounded bg-black/40 backdrop-blur-[2px]"
-                >
-                  <span className="text-yellow-300">VIRAL HOOK</span> SAMPLE TEXT
+              {/* YouTube Shorts Safe-Zone Guide Overlay */}
+              {showSafeZones && (
+                <div className="absolute inset-0 pointer-events-none z-20 flex flex-col justify-between p-3 border-2 border-dashed border-red-500/50">
+                  <div className="bg-red-950/60 text-red-200 text-[10px] px-2 py-0.5 rounded self-center">
+                    Top Safe Zone
+                  </div>
+                  <div className="absolute right-2 bottom-20 flex flex-col gap-2 items-center text-[9px] text-zinc-400 bg-black/60 p-1.5 rounded">
+                    <span>❤️</span>
+                    <span>💬</span>
+                    <span>↗️</span>
+                    <span>🎵</span>
+                  </div>
+                  <div className="bg-red-950/70 text-red-300 text-[10px] px-2 py-1 rounded text-center">
+                    Bottom 20% UI Safe Zone (Clear of title & buttons)
+                  </div>
                 </div>
+              )}
+
+              {/* Hook Overlay Text preview for first 2.5s */}
+              {hookOverlayText && currentMs <= 2500 && (
+                <div className="absolute top-12 inset-x-4 pointer-events-none z-10 flex justify-center text-center">
+                  <div className="px-3 py-1.5 rounded-lg bg-black/70 backdrop-blur-sm text-yellow-300 text-sm font-extrabold uppercase shadow-lg tracking-wide border border-yellow-500/30 animate-pulse">
+                    {hookOverlayText}
+                  </div>
+                </div>
+              )}
+
+              {/* Live Animated Subtitle Overlay without re-render */}
+              <div
+                className="absolute inset-x-4 pointer-events-none z-10 flex flex-col items-center text-center transition-all"
+                style={{
+                  bottom: `${Math.round((styleConfig.marginV / 1920) * 100)}%`,
+                }}
+              >
+                {activeChunk ? (
+                  <div
+                    style={{
+                      fontSize: `${Math.round(styleConfig.fontSizePx / 2.2)}px`,
+                      fontFamily: styleConfig.fontFamily?.includes("Montserrat")
+                        ? "Montserrat, sans-serif"
+                        : styleConfig.fontFamily?.includes("Poppins")
+                        ? "Poppins, sans-serif"
+                        : "Inter, sans-serif",
+                      fontWeight: 800,
+                      textTransform: styleConfig.uppercase ? "uppercase" : "none",
+                      color: "#FFFFFF",
+                      textShadow: "2px 2px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 0 3px 6px rgba(0,0,0,0.8)",
+                      letterSpacing: "0.04em",
+                      lineHeight: 1.25,
+                    }}
+                    className={`px-3 py-1.5 rounded ${
+                      styleConfig.preset === "boxed" ? "bg-black/85" : "bg-black/35 backdrop-blur-[2px]"
+                    }`}
+                  >
+                    {activeChunk.words.map((w, wIdx) => {
+                      const isWordActive = currentMs >= w.startMs && currentMs <= w.endMs;
+                      const isKaraoke = styleConfig.animation === SubtitleAnimation.KARAOKE_SWEEP;
+                      const isHighlighted = isKaraoke ? currentMs >= w.startMs : isWordActive;
+
+                      return (
+                        <span
+                          key={wIdx}
+                          className={`inline-block mx-0.5 transition-all duration-100 ${
+                            w.emphasis
+                              ? "font-black text-yellow-300 scale-105"
+                              : isHighlighted
+                              ? "text-yellow-300"
+                              : "text-white"
+                          }`}
+                        >
+                          {w.text}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="text-[10px] text-zinc-500 italic opacity-40">
+                    Live Subtitles Preview
+                  </div>
+                )}
               </div>
 
               {/* Big Play/Pause Overlay */}
@@ -400,37 +534,55 @@ export function ShortEditorPage() {
               )}
             </div>
 
-            {/* Video Controls Bar */}
+            {/* Video Controls & Safe Zone Toggle */}
             <div className="w-full max-w-[340px] mt-4 flex items-center justify-between text-xs text-zinc-400">
               <Button variant="ghost" size="sm" onClick={togglePlay} className="h-8 gap-1.5">
                 {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                 <span>{isPlaying ? "Pause" : "Play"}</span>
               </Button>
+
+              <button
+                type="button"
+                onClick={() => setShowSafeZones(!showSafeZones)}
+                className={`flex items-center gap-1 text-[11px] px-2 py-1 rounded border transition-colors ${
+                  showSafeZones
+                    ? "border-red-500 bg-red-950/40 text-red-300"
+                    : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white"
+                }`}
+              >
+                <Eye className="h-3 w-3" />
+                <span>Safe Zones</span>
+              </button>
+
               <span className="font-mono">
                 {formatDuration(currentTime)} / {formatDuration(endTime)}
               </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  if (videoRef.current) {
-                    videoRef.current.currentTime = startTime;
-                  }
-                }}
-                className="h-8 text-zinc-400"
-              >
-                Reset
-              </Button>
+            </div>
+            <div className="text-[10px] text-zinc-500 mt-2">
+              Preview approximates final render. Subtitles are burned into video on render.
             </div>
           </Card>
 
-          {/* Dual-Handle Trim Timeline */}
+          {/* Dual-Handle Trim Timeline with "Snap to Sentence" */}
           <Card className="border-zinc-800 bg-zinc-900/60 p-4 space-y-3" data-testid="trim-timeline">
             <div className="flex items-center justify-between text-xs">
-              <div className="flex items-center gap-1.5 font-semibold text-zinc-200">
-                <Scissors className="h-3.5 w-3.5 text-red-500" />
-                <span>Trim Short Range</span>
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 font-semibold text-zinc-200">
+                  <Scissors className="h-3.5 w-3.5 text-red-500" />
+                  <span>Adaptive Trim Range</span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => snapBoundsMutation.mutate()}
+                  isLoading={snapBoundsMutation.isPending}
+                  className="h-6 text-[11px] gap-1 border-purple-700/60 text-purple-300 hover:bg-purple-950/40"
+                >
+                  <Wand2 className="h-3 w-3 text-purple-400" />
+                  <span>Snap to sentence</span>
+                </Button>
               </div>
+
               <span className="text-zinc-400 font-mono">
                 {formatDuration(startTime)} ➔ {formatDuration(endTime)} ({duration}s)
               </span>
@@ -440,7 +592,7 @@ export function ShortEditorPage() {
               value={[startTime, endTime]}
               min={0}
               max={Math.max(60, endTime + 10)}
-              step={0.5}
+              step={0.1}
               onValueChange={(vals) => {
                 const s = vals[0] ?? 0;
                 const e = vals[1] ?? 30;
@@ -452,28 +604,59 @@ export function ShortEditorPage() {
               className="py-2"
             />
 
-            <div className="flex justify-between text-[11px] text-zinc-400">
-              <span>Shortcut: Space to Play/Pause, Left/Right arrow keys to nudge</span>
-              <span className={duration > 60 || duration < 15 ? "text-amber-400 font-medium" : "text-emerald-400 font-medium"}>
-                {duration >= 15 && duration <= 60 ? "✓ YouTube Shorts compliant" : "⚠ Must be 15s to 60s"}
+            {/* Ghost range info */}
+            {ghostRange && (
+              <div className="text-[11px] text-purple-300/80 bg-purple-950/30 p-2 rounded border border-purple-900/40">
+                AI Suggestion: {ghostRange.reason}
+              </div>
+            )}
+
+            <div className="flex justify-between items-center text-[11px]">
+              <span className="text-zinc-500 font-mono">
+                Space = Play/Pause &bull; Left/Right = &plusmn;1s
+              </span>
+              <span
+                className={
+                  isTooShort
+                    ? "text-red-400 font-medium"
+                    : isTooLong
+                    ? "text-amber-400 font-medium"
+                    : "text-emerald-400 font-medium"
+                }
+              >
+                {isTooShort
+                  ? "⚠ Too short (< 12s) to contain a complete thought"
+                  : isTooLong
+                  ? "⚠ Exceeds standard Short duration (60s)"
+                  : "✓ Complete moment arc"}
               </span>
             </div>
           </Card>
         </div>
 
-        {/* Right Column: Customization Sidebar (5 cols) */}
+        {/* Right Column: Customization Sidebar (Subtitles, Transitions, Metadata) */}
         <div className="lg:col-span-5 space-y-4">
-          {/* Subtitle / Metadata Switcher */}
+          {/* Tab Switcher */}
           <div className="flex rounded-lg bg-zinc-900 p-1 border border-zinc-800">
             <button
               type="button"
-              onClick={() => setActiveTab("style")}
+              onClick={() => setActiveTab("subtitles")}
               className={`flex-1 py-1.5 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                activeTab === "style" ? "bg-zinc-800 text-white shadow-sm" : "text-zinc-400 hover:text-zinc-200"
+                activeTab === "subtitles" ? "bg-zinc-800 text-white shadow-sm" : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
               <Type className="h-3.5 w-3.5" />
-              <span>Subtitle Styling</span>
+              <span>Subtitles</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("transitions")}
+              className={`flex-1 py-1.5 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                activeTab === "transitions" ? "bg-zinc-800 text-white shadow-sm" : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <Film className="h-3.5 w-3.5" />
+              <span>Transitions</span>
             </button>
             <button
               type="button"
@@ -483,16 +666,17 @@ export function ShortEditorPage() {
               }`}
             >
               <Sliders className="h-3.5 w-3.5" />
-              <span>Short Metadata</span>
+              <span>Metadata</span>
             </button>
           </div>
 
-          {activeTab === "style" ? (
+          {/* Subtitles Tab */}
+          {activeTab === "subtitles" && (
             <Card className="border-zinc-800 bg-zinc-900/60 space-y-4 p-5">
               <div>
-                <CardTitle className="text-sm">Subtitle Style Presets</CardTitle>
+                <CardTitle className="text-sm">Animated Subtitle Presets</CardTitle>
                 <CardDescription className="text-xs">
-                  Pick a viral preset or fine-tune font & animations.
+                  Phrase-aware chunking with word-level animated karaoke.
                 </CardDescription>
               </div>
 
@@ -502,188 +686,279 @@ export function ShortEditorPage() {
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => setStyleConfig((prev) => ({ ...prev, ...preset.style }))}
-                    className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 hover:border-red-500/50 hover:bg-zinc-800/40 text-left transition-all"
+                    onClick={() => {
+                      const newStyle: SubtitleStyle = {
+                        ...styleConfig,
+                        ...preset.style,
+                        fontSizePx: preset.style.fontSizePx || preset.style.fontSize || 38,
+                        preset: preset.id,
+                        animation: preset.style.animation,
+                      };
+                      setStyleConfig(newStyle);
+                      updateSubtitlesMutation.mutate(newStyle);
+                    }}
+                    className={`p-2.5 rounded-lg border text-left transition-all ${
+                      styleConfig.preset === preset.id
+                        ? "border-red-500 bg-red-950/20 text-white"
+                        : "border-zinc-800 bg-zinc-950/60 hover:border-zinc-700 text-zinc-300"
+                    }`}
                   >
-                    <div className="text-xs font-bold text-white truncate">{preset.name}</div>
+                    <div className="text-xs font-bold truncate">{preset.name}</div>
                     <div className="text-[10px] text-zinc-400 truncate mt-0.5">{preset.description}</div>
                   </button>
                 ))}
               </div>
 
-              {/* Custom Properties */}
-              <div className="space-y-4 pt-3 border-t border-zinc-800 text-xs">
-                {/* Font Size */}
-                <div className="space-y-2">
-                  <div className="flex justify-between">
-                    <span className="text-zinc-300 font-medium">Font Size</span>
-                    <span className="text-zinc-400 font-mono">{styleConfig.fontSize ?? 38}px</span>
-                  </div>
-                  <Slider
-                    value={[styleConfig.fontSize ?? 38]}
-                    min={20}
-                    max={60}
-                    step={2}
-                    onValueChange={([val]) => setStyleConfig((prev) => ({ ...prev, fontSize: val ?? 38 }))}
-                  />
-                </div>
-
-                {/* Subtitle Position */}
-                <div className="space-y-1.5">
-                  <label className="text-zinc-300 font-medium block">Vertical Position</label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(["bottom", "center", "top"] as const).map((pos) => (
-                      <button
-                        key={pos}
-                        type="button"
-                        onClick={() => setStyleConfig((prev) => ({ ...prev, position: pos }))}
-                        className={`py-1.5 rounded-md border text-xs capitalize ${
-                          styleConfig.position === pos
-                            ? "border-red-500 bg-red-950/20 text-white font-semibold"
-                            : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        {pos}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Karaoke Animation Toggle */}
-                <div className="flex items-center justify-between p-3 rounded-lg bg-zinc-950 border border-zinc-800">
-                  <div className="space-y-0.5">
-                    <div className="font-semibold text-white">Word Karaoke Animation</div>
-                    <div className="text-[10px] text-zinc-400">Highlights words actively as spoken</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={styleConfig.karaokeEffect ?? true}
-                    onChange={(e) => setStyleConfig((prev) => ({ ...prev, karaokeEffect: e.target.checked }))}
-                    className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-red-600 focus:ring-red-500 cursor-pointer"
-                  />
-                </div>
-              </div>
-            </Card>
-          ) : (
-            <Card className="border-zinc-800 bg-zinc-900/60 space-y-4 p-5">
-              <div>
-                <CardTitle className="text-sm">YouTube Metadata</CardTitle>
-                <CardDescription className="text-xs">
-                  Optimize title, tags, and description for maximum YouTube Shorts feed distribution.
-                </CardDescription>
-              </div>
-
-              {/* Title */}
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs">
-                  <label className="font-semibold text-zinc-300">Short Title</label>
-                  <span className="text-zinc-400 font-mono">{title.length}/100</span>
-                </div>
-                <Input
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value.slice(0, 100))}
-                  placeholder="Catchy YouTube Short title..."
-                  className="bg-zinc-950 border-zinc-700 text-sm"
-                  required
-                />
-              </div>
-
-              {/* Hashtags */}
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-zinc-300 block">Hashtags</label>
-                <div className="flex gap-2">
-                  <Input
-                    value={tagInput}
-                    onChange={(e) => setTagInput(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addHashtag())}
-                    placeholder="Add tag (e.g. #shorts, #viral)..."
-                    className="bg-zinc-950 border-zinc-700 text-xs h-8"
-                  />
-                  <Button type="button" size="sm" variant="secondary" onClick={addHashtag} className="h-8">
-                    Add
-                  </Button>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {hashtags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-xs text-zinc-200"
+              {/* Animation Selector */}
+              <div className="space-y-2 pt-2 border-t border-zinc-800 text-xs">
+                <label className="text-zinc-300 font-medium block">Subtitle Entrance Animation</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {Object.values(SubtitleAnimation).map((anim) => (
+                    <button
+                      key={anim}
+                      type="button"
+                      onClick={() => {
+                        const newStyle = { ...styleConfig, animation: anim };
+                        setStyleConfig(newStyle);
+                        updateSubtitlesMutation.mutate(newStyle);
+                      }}
+                      className={`py-1 px-1.5 rounded text-[11px] truncate border ${
+                        styleConfig.animation === anim
+                          ? "border-red-500 bg-red-950/30 text-white font-bold"
+                          : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white"
+                      }`}
                     >
-                      <span>{tag}</span>
-                      <button
-                        type="button"
-                        onClick={() => removeHashtag(tag)}
-                        className="text-zinc-400 hover:text-white"
-                      >
-                        ×
-                      </button>
-                    </span>
+                      {anim}
+                    </button>
                   ))}
                 </div>
               </div>
 
-              {/* Description */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-300 block">Description</label>
+              {/* Max Words per Chunk */}
+              <div className="space-y-2 pt-2 border-t border-zinc-800 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-zinc-300 font-medium">Words per chunk</span>
+                  <span className="text-zinc-400 font-mono">{styleConfig.maxWordsPerChunk} words</span>
+                </div>
+                <Slider
+                  value={[styleConfig.maxWordsPerChunk]}
+                  min={1}
+                  max={8}
+                  step={1}
+                  onValueChange={([val]) => {
+                    const newStyle = { ...styleConfig, maxWordsPerChunk: val ?? 4 };
+                    setStyleConfig(newStyle);
+                    updateSubtitlesMutation.mutate(newStyle);
+                  }}
+                />
+              </div>
+
+              {/* Hook Overlay Text Input */}
+              <div className="space-y-1.5 pt-2 border-t border-zinc-800 text-xs">
+                <label className="text-zinc-300 font-medium block">Hook Title Overlay (first 2.5s)</label>
+                <Input
+                  value={hookOverlayText}
+                  onChange={(e) => setHookOverlayText(e.target.value)}
+                  placeholder="Catchy hook title for first 2.5 seconds..."
+                  className="h-8 text-xs bg-zinc-950 border-zinc-800"
+                />
+              </div>
+
+              {/* Toggles: Uppercase */}
+              <div className="flex items-center justify-between pt-2 border-t border-zinc-800 text-xs">
+                <span className="text-zinc-300">Force Uppercase</span>
+                <input
+                  type="checkbox"
+                  checked={styleConfig.uppercase}
+                  onChange={(e) => {
+                    const newStyle = { ...styleConfig, uppercase: e.target.checked };
+                    setStyleConfig(newStyle);
+                    updateSubtitlesMutation.mutate(newStyle);
+                  }}
+                  className="rounded border-zinc-800 text-red-600 focus:ring-0"
+                />
+              </div>
+            </Card>
+          )}
+
+          {/* Transitions Tab */}
+          {activeTab === "transitions" && (
+            <Card className="border-zinc-800 bg-zinc-900/60 space-y-4 p-5">
+              <div>
+                <CardTitle className="text-sm">Video Transitions & Audio Polish</CardTitle>
+                <CardDescription className="text-xs">
+                  Cinematic entrance/exit transitions and speech optimization.
+                </CardDescription>
+              </div>
+
+              {/* Transition Selector */}
+              <div className="space-y-2 text-xs">
+                <label className="text-zinc-300 font-medium block">Transition Effect</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {Object.values(ShortTransition).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTransition(t)}
+                      className={`p-2.5 rounded-lg border text-left ${
+                        transition === t
+                          ? "border-red-500 bg-red-950/20 text-white font-bold"
+                          : "border-zinc-800 bg-zinc-950/60 text-zinc-300 hover:border-zinc-700"
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">{t}</div>
+                      <div className="text-[10px] text-zinc-400 mt-0.5">
+                        {t === "FADE"
+                          ? "Smooth 0.25s video & audio fade"
+                          : t === "ZOOM_PUNCH"
+                          ? "0-0.4s dynamic hook punch-in"
+                          : t === "CROSSFADE"
+                          ? "Crossfade between segments"
+                          : "Hard cut without effect"}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Silence Trimming Toggle */}
+              <div className="p-3 rounded-lg bg-zinc-950 border border-zinc-800 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Volume2 className="h-4 w-4 text-cyan-400" />
+                    <div>
+                      <span className="font-semibold text-white block">Silence Trimming Jump Cuts</span>
+                      <span className="text-[10px] text-zinc-400">Remove pauses &gt; 450ms while keeping breath</span>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={trimSilence}
+                    onChange={(e) => setTrimSilence(e.target.checked)}
+                    className="rounded border-zinc-800 text-red-600 focus:ring-0"
+                  />
+                </div>
+              </div>
+            </Card>
+          )}
+
+          {/* Metadata Tab */}
+          {activeTab === "metadata" && (
+            <Card className="border-zinc-800 bg-zinc-900/60 space-y-4 p-5">
+              <div>
+                <CardTitle className="text-sm">YouTube Short Metadata</CardTitle>
+                <CardDescription className="text-xs">
+                  Edit title, description, and hashtags for YouTube publishing.
+                </CardDescription>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <label className="text-zinc-300 font-medium block">Title</label>
+                <Input
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  maxLength={100}
+                  className="bg-zinc-950 border-zinc-800 text-xs"
+                />
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <label className="text-zinc-300 font-medium block">Description</label>
                 <textarea
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Engaging short description..."
                   rows={4}
-                  className="w-full rounded-md border border-zinc-700 bg-zinc-950 p-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-red-500"
+                  className="w-full rounded-md bg-zinc-950 border border-zinc-800 p-2 text-xs text-white focus:outline-none focus:border-red-500"
                 />
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <label className="text-zinc-300 font-medium block">Hashtags</label>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {hashtags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 text-xs flex items-center gap-1"
+                    >
+                      <span>{tag}</span>
+                      <button
+                        type="button"
+                        onClick={() => setHashtags(hashtags.filter((t) => t !== tag))}
+                        className="text-zinc-500 hover:text-white"
+                      >
+                        &times;
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <Input
+                    value={tagInput}
+                    onChange={(e) => setTagInput(e.target.value)}
+                    placeholder="Add tag (e.g. #shorts)"
+                    className="h-8 text-xs bg-zinc-950 border-zinc-800"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const clean = tagInput.trim().replace(/^#/, "");
+                      if (clean && !hashtags.includes(`#${clean}`)) {
+                        setHashtags([...hashtags, `#${clean}`]);
+                        setTagInput("");
+                      }
+                    }}
+                    className="h-8 text-xs"
+                  >
+                    Add
+                  </Button>
+                </div>
               </div>
             </Card>
           )}
         </div>
       </div>
 
-      {/* Publish to YouTube Dialog */}
+      {/* Publish Dialog */}
       <Dialog open={uploadModalOpen} onOpenChange={setUploadModalOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md border-zinc-800 bg-zinc-900 text-white">
           <DialogHeader>
-            <div className="flex items-center gap-2 text-red-500 font-semibold text-sm">
-              <YoutubeIcon className="h-5 w-5" />
-              <span>Publish Short</span>
-            </div>
-            <DialogTitle>Upload to YouTube</DialogTitle>
-            <DialogDescription>
-              Your Short will be uploaded directly to your connected YouTube channel with private visibility.
+            <DialogTitle>Publish to YouTube</DialogTitle>
+            <DialogDescription className="text-xs text-zinc-400">
+              Upload this Short directly to your connected YouTube channel.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3 py-2 text-xs">
-            <div className="p-3 rounded-lg bg-zinc-950 border border-zinc-800 space-y-1.5">
-              <div className="text-zinc-400">Target Channel</div>
-              <div className="text-sm font-semibold text-white">
+            <div className="p-3 rounded-lg bg-zinc-950 border border-zinc-800">
+              <span className="text-zinc-400 block mb-1">Target Channel:</span>
+              <span className="font-semibold text-white">
                 {ytData?.account?.channelTitle || "Default Connected Channel"}
-              </div>
-              {ytData?.account?.needsReauth && (
-                <div className="text-amber-400 text-xs">
-                  ⚠ Your channel needs re-authorization before upload.
-                </div>
-              )}
+              </span>
             </div>
-
-            <div className="p-3 rounded-lg bg-zinc-950 border border-zinc-800 space-y-1">
-              <div className="text-zinc-400">Metadata Preview</div>
-              <div className="font-semibold text-zinc-200 truncate">{title}</div>
-              <div className="text-zinc-400 text-[11px] truncate">{hashtags.join(" ")}</div>
+            <div className="text-zinc-400">
+              The short will be published as an unlisted/public video depending on channel preferences.
             </div>
           </div>
 
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" onClick={() => setUploadModalOpen(false)}>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setUploadModalOpen(false)}>
               Cancel
             </Button>
             <Button
-              className="bg-red-600 hover:bg-red-700 text-white gap-2"
-              onClick={() => uploadMutation.mutate()}
-              isLoading={uploadMutation.isPending}
+              size="sm"
+              className="bg-red-600 hover:bg-red-700 text-white"
+              onClick={async () => {
+                try {
+                  await apiClient.post(`/api/shorts/${id}/upload`);
+                  setUploadModalOpen(false);
+                  setStatusMessage({ type: "success", text: "Upload dispatched to background queue!" });
+                } catch (err: unknown) {
+                  setStatusMessage({ type: "error", text: err instanceof Error ? err.message : "Upload failed" });
+                }
+              }}
             >
-              <Upload className="h-4 w-4" />
-              <span>Dispatch Upload</span>
+              Confirm Upload
             </Button>
           </DialogFooter>
         </DialogContent>

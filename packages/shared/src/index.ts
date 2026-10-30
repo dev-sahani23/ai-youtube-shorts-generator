@@ -6,3 +6,6 @@ export * from "./schemas.js";
 export * from "./routes.js";
 export * from "./queues.js";
 export * from "./db.js";
+export * from "./clipConfig.js";
+export * from "./phraseChunker.js";
+export * from "./assBuilder.js";

@@ -75,7 +75,7 @@ router.get(
       const items = hasMore ? itemsWithOneExtra.slice(0, limit) : itemsWithOneExtra;
       const nextCursor = hasMore && items.length > 0 ? (items[items.length - 1]?.id ?? null) : null;
 
-      const mapped: SourceVideoDTO[] = items.map((v) => ({
+      const mapped: SourceVideoDTO[] = items.map((v: (typeof itemsWithOneExtra)[number]) => ({
         id: v.id,
         userId: v.userId,
         youtubeUrl: v.youtubeUrl,

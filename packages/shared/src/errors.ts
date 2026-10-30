@@ -8,7 +8,8 @@ export type ErrorCode =
   | "RATE_LIMITED"
   | "INTERNAL_SERVER_ERROR"
   | "ILLEGAL_STATE_TRANSITION"
-  | "MEDIA_STREAM_ERROR";
+  | "MEDIA_STREAM_ERROR"
+  | "RENDER_DURATION_MISMATCH";
 
 export interface ErrorEnvelope {
   readonly error: {

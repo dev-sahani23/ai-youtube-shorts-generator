@@ -73,6 +73,41 @@ export const UnifiedAnalysisOutputSchema = z.object({
 export type UnifiedCandidate = z.infer<typeof UnifiedCandidateSchema>;
 export type UnifiedAnalysisOutput = z.infer<typeof UnifiedAnalysisOutputSchema>;
 
+// Adaptive-Length Shorts Analysis Schema
+export const AdaptiveCandidateItemSchema = z.object({
+  startSentenceIndex: z.number().int().nonnegative(),
+  endSentenceIndex: z.number().int().nonnegative(),
+  hookText: z.string().default(""),
+  topicSummary: z.string().default(""),
+  selectionReason: z.string().default(""),
+  completenessScore: z.number().min(0).max(1).default(0.85),
+  predictedRetention: z.number().min(0).max(1).default(0.85),
+  scores: z.object({
+    hookStrength: z.number().min(0).max(10).default(8.5),
+    retentionPotential: z.number().min(0).max(10).default(8.5),
+    completeness: z.number().min(0).max(10).default(8.5),
+    standaloneContext: z.number().min(0).max(10).default(8.0),
+    curiositySurprise: z.number().min(0).max(10).default(8.0),
+    informationDensity: z.number().min(0).max(10).default(7.5),
+    entertainmentValue: z.number().min(0).max(10).default(8.0),
+    emotionalImpact: z.number().min(0).max(10).default(7.5),
+    clarity: z.number().min(0).max(10).default(8.5),
+  }),
+  emphasisWords: z.array(z.string()).default([]),
+  metadata: z.object({
+    title: z.string().max(100).default("Standout Highlight #Shorts"),
+    description: z.string().max(5000).default("Watch this engaging moment #Shorts #Viral"),
+    hashtags: z.array(z.string()).default(["#shorts", "#viral"]),
+  }),
+});
+
+export const AdaptiveAnalysisOutputSchema = z.object({
+  candidates: z.array(AdaptiveCandidateItemSchema).default([]),
+});
+
+export type AdaptiveCandidateItem = z.infer<typeof AdaptiveCandidateItemSchema>;
+export type AdaptiveAnalysisOutput = z.infer<typeof AdaptiveAnalysisOutputSchema>;
+
 export class GroqService {
   private client: Groq;
   private isMockMode: boolean;
@@ -82,13 +117,13 @@ export class GroqService {
   constructor(apiKey = config.GROQ_API_KEY) {
     this.isMockMode = apiKey.includes("mock") || apiKey === "";
     this.client = new Groq({ apiKey });
-    this.activeChatModel = process.env.GROQ_CHAT_MODEL || "qwen/qwen3.8-27b";
+    this.activeChatModel = process.env.GROQ_CHAT_MODEL || "llama-3.3-70b-versatile";
     this.fallbackModels = [
       process.env.GROQ_CHAT_MODEL,
-      "qwen/qwen3.8-27b",
-      "openai/gpt-oss-120b",
       "llama-3.3-70b-versatile",
       "llama-3.1-70b-versatile",
+      "qwen/qwen3.8-27b",
+      "openai/gpt-oss-120b",
       "llama-3.1-8b-instant",
     ].filter((m, i, arr): m is string => Boolean(m) && arr.indexOf(m) === i);
   }
@@ -340,9 +375,17 @@ export class GroqService {
       const parsedDummy = schema.safeParse({
         candidates: [
           {
+            startSentenceIndex: 0,
+            endSentenceIndex: 1,
             startTime: 0.0,
             endTime: 10.2,
             transcriptText: "Never gonna give you up, never gonna let you down.",
+            hookText: "Never gonna give you up",
+            topicSummary: "Iconic recognizable hook and music video theme",
+            selectionReason: "Direct recognizable hook with complete phrasing",
+            completenessScore: 0.95,
+            predictedRetention: 0.92,
+            emphasisWords: ["Never", "give"],
             reasoning: "Great energy and instant recognizable hook.",
             scores: defaultScores,
             metadata: defaultMetadata,

@@ -179,6 +179,16 @@ async function main() {
       sourceVideoId: sourceVideo.id,
       startTime: 0.0,
       endTime: 22.5,
+      startMs: 0,
+      endMs: 22500,
+      durationMs: 22500,
+      hookText: "If you want to grow a massive audience, focus on the first three seconds.",
+      topicSummary: "Audience growth fundamentals and the 3-second rule",
+      selectionReason: "High psychological hook resolving cleanly with actionable payoff",
+      startBoundary: "SENTENCE",
+      endBoundary: "SENTENCE",
+      completenessScore: 0.95,
+      predictedRetention: 0.92,
       transcriptText:
         "If you want to grow a massive audience, focus on the first three seconds. Nobody cares about your background until they know what problem you solve for them.",
       reasoning: "High psychological curiosity hook, immediate actionable advice, strong retention.",
@@ -199,6 +209,9 @@ async function main() {
       hookStrength: 9.8,
       retentionPotential: 9.4,
       overallScore: 9.3,
+      startMs: 0,
+      endMs: 22500,
+      durationMs: 22500,
     },
   });
 
@@ -209,6 +222,16 @@ async function main() {
       sourceVideoId: sourceVideo.id,
       startTime: 5.5,
       endTime: 22.5,
+      startMs: 5500,
+      endMs: 22500,
+      durationMs: 17000,
+      hookText: "Nobody cares about your background until they know what problem you solve.",
+      topicSummary: "Viewer psychology and delivery of payload",
+      selectionReason: "Direct counter-intuitive statement that stops viewers from scrolling",
+      startBoundary: "SENTENCE",
+      endBoundary: "SENTENCE",
+      completenessScore: 0.88,
+      predictedRetention: 0.86,
       transcriptText:
         "Nobody cares about your background until they know what problem you solve for them. The hook sets the promise, the story delivers the payload.",
       reasoning: "Direct counter-intuitive statement that stops viewers from scrolling.",
@@ -240,12 +263,16 @@ async function main() {
       hashtags: ["#Shorts", "#growth", "#storytelling", "#viral"],
       startTime: 0.0,
       endTime: 22.5,
+      durationMs: 22500,
+      transition: "FADE",
+      trimSilence: false,
       status: "READY",
       storagePath: "./storage/shorts/demo-short-1.mp4",
       thumbnailPath: "./storage/shorts/demo-short-1-thumb.jpg",
     },
     update: {
       status: "READY",
+      durationMs: 22500,
     },
   });
 
@@ -254,6 +281,24 @@ async function main() {
     where: { generatedShortId: short1.id },
     create: {
       generatedShortId: short1.id,
+      preset: "karaoke-neon",
+      animation: "KARAOKE_SWEEP",
+      chunkCount: 2,
+      chunks: [
+        {
+          index: 0,
+          startMs: 0,
+          endMs: 3500,
+          lines: ["GROW A MASSIVE AUDIENCE"],
+          words: [
+            { text: "GROW", startMs: 0, endMs: 800, emphasis: true },
+            { text: "A", startMs: 850, endMs: 1100, emphasis: false },
+            { text: "MASSIVE", startMs: 1150, endMs: 2200, emphasis: true },
+            { text: "AUDIENCE", startMs: 2250, endMs: 3500, emphasis: false },
+          ],
+        },
+      ],
+      emphasisWords: ["GROW", "MASSIVE"],
       styleConfig: {
         fontFamily: "Montserrat-Black",
         fontSize: 42,

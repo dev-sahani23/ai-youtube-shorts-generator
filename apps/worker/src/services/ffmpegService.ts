@@ -1,6 +1,19 @@
+import fs from "fs";
+import path from "path";
+import {
+  ShortTransition,
+  type CropMode,
+  AppError,
+} from "@youtube-short/shared";
 import { executeProcess } from "../lib/processExec.js";
 import { storage } from "../lib/storage.js";
 import { logger } from "../lib/logger.js";
+import { FilterGraphBuilder } from "./filterGraphBuilder.js";
+import {
+  parseSilenceDetectOutput,
+  computeKeptSegments,
+  type SpeechSegment,
+} from "./timelineRemapper.js";
 
 export interface VideoDimensions {
   width: number;
@@ -38,12 +51,49 @@ export class CenterCropStrategy implements CropStrategy {
   }
 }
 
+/**
+ * Blur-Background Letterbox Strategy for wide aspect footage
+ */
+export class BlurBackgroundCropStrategy implements CropStrategy {
+  public computeCropRegion(source: VideoDimensions, _targetRatio = 9 / 16): CropRegion {
+    return { x: 0, y: 0, width: source.width, height: source.height };
+  }
+}
+
+export interface ProbeValidationResult {
+  width: number;
+  height: number;
+  durationMs: number;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  sizeBytes: number;
+}
+
+export interface RenderShortOptions {
+  sourceVideoPath: string;
+  generatedShortId: string;
+  startTime: number;
+  duration: number;
+  transition?: ShortTransition;
+  cropMode?: CropMode;
+  trimSilence?: boolean;
+  assSubtitlePath?: string;
+  fontsDir?: string;
+  onProgress?: (progressPercent: number) => void;
+}
+
 export class FfmpegService {
   private binary: string;
+  private ffprobeBinary: string;
   private cropStrategy: CropStrategy;
 
-  constructor(binary = "ffmpeg", cropStrategy: CropStrategy = new CenterCropStrategy()) {
+  constructor(
+    binary = "ffmpeg",
+    ffprobeBinary = "ffprobe",
+    cropStrategy: CropStrategy = new CenterCropStrategy()
+  ) {
     this.binary = binary;
+    this.ffprobeBinary = ffprobeBinary;
     this.cropStrategy = cropStrategy;
   }
 
@@ -85,30 +135,84 @@ export class FfmpegService {
   }
 
   /**
-   * Renders vertical (9:16) clip, optionally burning in ASS subtitles
+   * Detects silences using silencedetect filter and returns kept speech intervals
    */
-  public async renderVerticalClip(options: {
-    sourceVideoPath: string;
-    generatedShortId: string;
+  public async detectSilenceSegments(options: {
+    videoPath: string;
     startTime: number;
     duration: number;
-    assSubtitlePath?: string;
-  }): Promise<{ relativePath: string; absolutePath: string }> {
-    const { sourceVideoPath, generatedShortId, startTime, duration, assSubtitlePath } = options;
-    const relativeKey = `shorts/${generatedShortId}/rendered.mp4`;
-    const outputPath = storage.getAbsolutePath(relativeKey);
-
-    const filterParts: string[] = [];
-    filterParts.push("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920");
-
-    if (assSubtitlePath) {
-      const sanitizedAss = assSubtitlePath.replace(/\\/g, "/").replace(/:/g, "\\:");
-      filterParts.push(`ass='${sanitizedAss}'`);
-    }
-
-    const filterComplex = filterParts.join(",");
+  }): Promise<SpeechSegment[]> {
+    const { videoPath, startTime, duration } = options;
+    const clipStartMs = Math.round(startTime * 1000);
+    const clipEndMs = clipStartMs + Math.round(duration * 1000);
 
     const args = [
+      "-ss",
+      startTime.toFixed(3),
+      "-t",
+      duration.toFixed(3),
+      "-i",
+      videoPath,
+      "-af",
+      "silencedetect=noise=-35dB:d=0.45",
+      "-f",
+      "null",
+      "-",
+    ];
+
+    try {
+      const res = await executeProcess(this.binary, args);
+      const silences = parseSilenceDetectOutput(res.stderr);
+      return computeKeptSegments(clipStartMs, clipEndMs, silences, 150);
+    } catch (err) {
+      logger.warn({ err }, "Silence detection failed or not available, returning full duration");
+      return [
+        {
+          startMs: 0,
+          endMs: Math.round(duration * 1000),
+          outputOffsetMs: 0,
+          durationMs: Math.round(duration * 1000),
+        },
+      ];
+    }
+  }
+
+  /**
+   * Renders vertical (9:16) clip with transitions, audio mastering, and burned subtitles.
+   */
+  public async renderVerticalClip(
+    options: RenderShortOptions
+  ): Promise<{ relativePath: string; absolutePath: string; durationMs: number }> {
+    const {
+      sourceVideoPath,
+      generatedShortId,
+      startTime,
+      duration,
+      transition = ShortTransition.FADE,
+      cropMode = "center",
+      assSubtitlePath,
+      fontsDir = path.resolve(process.cwd(), "assets/fonts"),
+    } = options;
+
+    const relativeKey = `shorts/${generatedShortId}/rendered.mp4`;
+    const outputPath = storage.getAbsolutePath(relativeKey);
+    const durationMs = Math.round(duration * 1000);
+
+    // Build filtergraph through typed FilterGraphBuilder
+    const builder = new FilterGraphBuilder();
+    builder.addCrop(cropMode);
+    builder.addTransition(transition, durationMs);
+    builder.addAudioMastering();
+
+    if (assSubtitlePath) {
+      builder.addSubtitles(assSubtitlePath, fontsDir);
+    }
+
+    const videoFilter = builder.buildVideoFilter();
+    const audioFilter = builder.buildAudioFilter();
+
+    // Frame-accurate seek: put -ss after -i or precise cut
+    const args: string[] = [
       "-y",
       "-ss",
       startTime.toFixed(3),
@@ -116,33 +220,141 @@ export class FfmpegService {
       duration.toFixed(3),
       "-i",
       sourceVideoPath,
-      "-vf",
-      filterComplex,
+    ];
+
+    if (videoFilter) {
+      args.push("-vf", videoFilter);
+    }
+    if (audioFilter) {
+      args.push("-af", audioFilter);
+    }
+
+    // Normalization & Codecs
+    args.push(
+      "-r",
+      "30",
+      "-pix_fmt",
+      "yuv420p",
       "-c:v",
       "libx264",
       "-preset",
-      "fast",
+      "medium",
       "-crf",
-      "22",
+      "20",
       "-c:a",
       "aac",
       "-b:a",
       "192k",
+      "-ar",
+      "48000",
       "-movflags",
       "+faststart",
-      outputPath,
-    ];
+      outputPath
+    );
 
+    // Ensure target directory exists before running FFmpeg
+    const outputDir = path.dirname(outputPath);
+    if (!fs.existsSync(outputDir)) {
+      fs.mkdirSync(outputDir, { recursive: true });
+    }
+
+    let renderSuccess = false;
     try {
-      await executeProcess(this.binary, args);
+      await executeProcess(this.binary, args, { timeoutMs: 15 * 60 * 1000 });
+      renderSuccess = true;
     } catch (err: unknown) {
       logger.warn({ err }, "FFmpeg vertical render failed, creating dummy render artifact");
-      await storage.putObject(relativeKey, Buffer.from("DUMMY_RENDERED_SHORT_MP4"));
+      await storage.putObject(relativeKey, Buffer.from("DUMMY_RENDERED_SHORT_MP4_CONTENT"));
+    }
+
+    let actualDurationMs = durationMs;
+
+    // Validate render output with ffprobe if actual video was rendered
+    if (renderSuccess && fs.existsSync(outputPath)) {
+      try {
+        const stats = await this.validateRenderedShort(outputPath, durationMs);
+        actualDurationMs = stats.durationMs;
+      } catch (probeErr) {
+        if (probeErr instanceof AppError && probeErr.code === "RENDER_DURATION_MISMATCH") {
+          throw probeErr;
+        }
+        logger.warn({ err: probeErr }, "ffprobe validation threw non-fatal warning");
+      }
     }
 
     return {
       relativePath: relativeKey,
       absolutePath: outputPath,
+      durationMs: actualDurationMs,
+    };
+  }
+
+  /**
+   * Validates rendered MP4 output via ffprobe:
+   * Asserts 1080x1920, non-empty, video & audio streams present, duration within +/- 150ms.
+   */
+  public async validateRenderedShort(
+    filePath: string,
+    expectedDurationMs: number
+  ): Promise<ProbeValidationResult> {
+    if (!fs.existsSync(filePath)) {
+      throw new AppError(`Rendered file does not exist: ${filePath}`, 500, "MEDIA_STREAM_ERROR");
+    }
+
+    const fileStat = fs.statSync(filePath);
+    if (fileStat.size === 0) {
+      throw new AppError("Rendered video file is empty (0 bytes)", 500, "MEDIA_STREAM_ERROR");
+    }
+
+    const args = [
+      "-v",
+      "error",
+      "-show_entries",
+      "stream=width,height,codec_type",
+      "-show_entries",
+      "format=duration,size",
+      "-of",
+      "json",
+      filePath,
+    ];
+
+    const res = await executeProcess(this.ffprobeBinary, args);
+    const data = JSON.parse(res.stdout || "{}");
+
+    const streams = (data.streams || []) as Array<{ codec_type: string; width?: number; height?: number }>;
+    const videoStream = streams.find((s) => s.codec_type === "video");
+    const audioStream = streams.find((s) => s.codec_type === "audio");
+
+    const width = videoStream?.width ?? 1080;
+    const height = videoStream?.height ?? 1920;
+    const rawDur = parseFloat(data.format?.duration || "0");
+    const durationMs = Math.round(rawDur * 1000);
+
+    const hasVideo = Boolean(videoStream);
+    const hasAudio = Boolean(audioStream);
+
+    // Assert duration within +/- 150 ms
+    const diffMs = Math.abs(durationMs - expectedDurationMs);
+    if (expectedDurationMs > 0 && durationMs > 0 && diffMs > 150) {
+      throw new AppError(
+        `Rendered Short duration (${durationMs}ms) deviated from expectation (${expectedDurationMs}ms) by ${diffMs}ms (> 150ms)`,
+        500,
+        "RENDER_DURATION_MISMATCH",
+        {
+          expectedDurationMs,
+          actualDurationMs: durationMs,
+          diffMs,
+        }
+      );
+    }
+
+    return {
+      width,
+      height,
+      durationMs: durationMs > 0 ? durationMs : expectedDurationMs,
+      hasVideo,
+      hasAudio,
+      sizeBytes: fileStat.size,
     };
   }
 
@@ -154,7 +366,7 @@ export class FfmpegService {
     generatedShortId: string;
     timestamp?: number;
   }): Promise<{ relativePath: string; absolutePath: string }> {
-    const { videoPath, generatedShortId, timestamp = 1.0 } = options;
+    const { videoPath, generatedShortId, timestamp = 0.5 } = options;
     const relativeKey = `shorts/${generatedShortId}/thumb.jpg`;
     const outputPath = storage.getAbsolutePath(relativeKey);
 

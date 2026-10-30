@@ -12,13 +12,13 @@ function getBaseStorageDir(): string {
   if (path.isAbsolute(config.MEDIA_ROOT)) {
     return path.resolve(config.MEDIA_ROOT);
   }
-  const localDir = path.resolve(process.cwd(), config.MEDIA_ROOT);
-  if (fs.existsSync(localDir)) {
-    return localDir;
-  }
   const rootDir = path.resolve(process.cwd(), "..", "..", config.MEDIA_ROOT);
   if (fs.existsSync(rootDir)) {
     return rootDir;
+  }
+  const localDir = path.resolve(process.cwd(), config.MEDIA_ROOT);
+  if (fs.existsSync(localDir)) {
+    return localDir;
   }
   return localDir;
 }

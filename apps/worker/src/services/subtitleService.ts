@@ -1,4 +1,16 @@
-import type { SubtitleStyleConfig } from "@youtube-short/shared";
+import {
+  type SubtitleStyleConfig,
+  type SubtitleStyle,
+  type SubtitleChunk,
+  SubtitleStyleSchema,
+} from "@youtube-short/shared";
+import { chunkWordsIntoPhrases, type RawWordInput } from "./phraseChunker.js";
+import {
+  AssBuilder,
+  generateAssFile,
+  generateSrtFromChunks,
+  verifyFontAvailable,
+} from "./assBuilder.js";
 
 export interface WordTimestamp {
   word: string;
@@ -18,26 +30,16 @@ export class SubtitleService {
    * Formats seconds into SRT timestamp (HH:MM:SS,mmm)
    */
   public formatSrtTimestamp(seconds: number): string {
-    const s = Math.max(0, seconds);
-    const hrs = Math.floor(s / 3600);
-    const mins = Math.floor((s % 3600) / 60);
-    const secs = Math.floor(s % 60);
-    const ms = Math.floor((s - Math.floor(s)) * 1000);
-
-    return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
+    const totalMs = Math.max(0, Math.round(seconds * 1000));
+    return AssBuilder.formatSrtTimestamp(totalMs);
   }
 
   /**
    * Formats seconds into ASS timestamp (H:MM:SS.cc)
    */
   public formatAssTimestamp(seconds: number): string {
-    const s = Math.max(0, seconds);
-    const hrs = Math.floor(s / 3600);
-    const mins = Math.floor((s % 3600) / 60);
-    const secs = Math.floor(s % 60);
-    const cs = Math.floor((s - Math.floor(s)) * 100);
-
-    return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
+    const totalMs = Math.max(0, Math.round(seconds * 1000));
+    return AssBuilder.formatTimestamp(totalMs);
   }
 
   /**
@@ -68,9 +70,59 @@ export class SubtitleService {
   }
 
   /**
-   * Generates standard SRT subtitle string
+   * Converts transcript segments covering a clip into phrase-aware SubtitleChunks.
    */
-  public generateSrt(segments: TranscriptSliceSegment[], clipStart: number): string {
+  public buildChunksFromSegments(
+    segments: readonly TranscriptSliceSegment[],
+    clipStartMs: number,
+    clipDurationMs: number,
+    options: {
+      maxWordsPerChunk?: number;
+      maxCharsPerLine?: number;
+      emphasisWords?: readonly string[];
+      uppercase?: boolean;
+    } = {}
+  ): SubtitleChunk[] {
+    const words: RawWordInput[] = [];
+
+    for (const seg of segments) {
+      if (Array.isArray(seg.words) && seg.words.length > 0) {
+        for (const w of seg.words) {
+          const text = (w.word ?? "").trim();
+          if (text) {
+            words.push({
+              text,
+              startMs: Math.round(w.start * 1000),
+              endMs: Math.round(w.end * 1000),
+            });
+          }
+        }
+      } else {
+        // Break segment text evenly
+        const split = seg.text.trim().split(/\s+/).filter(Boolean);
+        const segDur = Math.max(100, Math.round((seg.endTime - seg.startTime) * 1000));
+        const perWord = Math.floor(segDur / Math.max(1, split.length));
+        split.forEach((w, idx) => {
+          const s = Math.round(seg.startTime * 1000) + idx * perWord;
+          words.push({
+            text: w,
+            startMs: s,
+            endMs: Math.min(Math.round(seg.endTime * 1000), s + perWord),
+          });
+        });
+      }
+    }
+
+    return chunkWordsIntoPhrases(words, clipStartMs, clipDurationMs, options);
+  }
+
+  /**
+   * Generates standard SRT subtitle string from segments
+   */
+  public generateSrt(
+    segments: TranscriptSliceSegment[],
+    clipStart: number
+  ): string {
     let srt = "";
     let index = 1;
 
@@ -93,54 +145,65 @@ export class SubtitleService {
    */
   public generateAss(
     segments: TranscriptSliceSegment[],
-    clipStart: number,
-    style: SubtitleStyleConfig
+    clipStartSeconds: number,
+    style: SubtitleStyleConfig,
+    hookOverlayText?: string
   ): string {
-    const header = `[Script Info]
-Title: YouTube Shorts Subtitles
-ScriptType: v4.00+
-WrapStyle: 0
-ScaledBorderAndShadow: yes
-PlayResX: 1080
-PlayResY: 1920
+    const clipStartMs = Math.round(clipStartSeconds * 1000);
+    const lastSeg = segments[segments.length - 1];
+    const clipDurMs = lastSeg ? Math.round((lastSeg.endTime - clipStartSeconds) * 1000) : 60000;
 
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,${style.fontFamily},${style.fontSize},${style.primaryColor},${style.highlightColor},${style.outlineColor},${style.backColor},-1,0,0,0,100,100,0,0,1,${style.outlineWidth},1,${style.alignment},${style.marginH},${style.marginH},${style.marginV},1
+    const parsedStyle: SubtitleStyle = SubtitleStyleSchema.parse({
+      fontFamily: style.fontFamily,
+      fontSizePx: style.fontSizePx ?? style.fontSize ?? 38,
+      primaryColor: style.primaryColor,
+      highlightColor: style.highlightColor,
+      outlineColor: style.outlineColor,
+      outlineWidth: style.outlineWidth,
+      shadow: style.shadow ?? 1,
+      alignment: style.alignment ?? 2,
+      marginV: style.marginV ?? 480,
+      uppercase: style.uppercase ?? true,
+      animation: style.animation ?? "KARAOKE_SWEEP",
+      animationInMs: style.animationInMs ?? 150,
+      animationOutMs: style.animationOutMs ?? 150,
+      maxWordsPerChunk: style.maxWordsPerChunk ?? 4,
+      maxCharsPerLine: style.maxCharsPerLine ?? 18,
+      preset: style.preset ?? "karaoke-neon",
+    });
 
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-`;
+    const chunks = this.buildChunksFromSegments(segments, clipStartMs, clipDurMs, {
+      maxWordsPerChunk: parsedStyle.maxWordsPerChunk,
+      maxCharsPerLine: parsedStyle.maxCharsPerLine,
+      uppercase: parsedStyle.uppercase,
+    });
 
-    let events = "";
+    return generateAssFile(chunks, parsedStyle, hookOverlayText);
+  }
 
-    for (const seg of segments) {
-      const relStart = Math.max(0, seg.startTime - clipStart);
-      const relEnd = Math.max(relStart + 0.5, seg.endTime - clipStart);
-      const formattedStart = this.formatAssTimestamp(relStart);
-      const formattedEnd = this.formatAssTimestamp(relEnd);
+  /**
+   * Generates complete ASS file directly from SubtitleChunk[] and SubtitleStyle
+   */
+  public generateAssFromChunks(
+    chunks: readonly SubtitleChunk[],
+    style: SubtitleStyle,
+    hookOverlayText?: string
+  ): string {
+    return generateAssFile(chunks, style, hookOverlayText);
+  }
 
-      let dialogueText = "";
+  /**
+   * Generates complete SRT file directly from SubtitleChunk[]
+   */
+  public generateSrtFromChunks(chunks: readonly SubtitleChunk[]): string {
+    return generateSrtFromChunks(chunks);
+  }
 
-      if (style.karaokeEffect && seg.words && seg.words.length > 0) {
-        // Karaoke word-level highlighting using \k tags (\k<duration_in_centiseconds>)
-        dialogueText = seg.words
-          .map((w) => {
-            const durationCs = Math.max(10, Math.floor((w.end - w.start) * 100));
-            return `{\\k${durationCs}}${w.word}`;
-          })
-          .join(" ");
-      } else {
-        dialogueText = this.breakIntoLines(seg.text, style.maxCharsPerLine, style.maxLines).replace(
-          /\n/g,
-          "\\N"
-        );
-      }
-
-      events += `Dialogue: 0,${formattedStart},${formattedEnd},Default,,0,0,0,,${dialogueText}\n`;
-    }
-
-    return header + events;
+  /**
+   * Verifies font availability in repository fonts directory
+   */
+  public verifyFont(fontFamily: string): string {
+    return verifyFontAvailable(fontFamily);
   }
 }
 

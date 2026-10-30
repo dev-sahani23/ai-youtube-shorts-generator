@@ -55,27 +55,53 @@ function createExtendedClient(rawPrisma: PrismaClient) {
   });
 }
 
-const rawPrisma =
-  global.__prismaRawClient ??
-  new PrismaClient({
-    log:
-      process.env.PRISMA_LOG_QUERIES === "true"
-        ? ["query", "warn", "error"]
-        : ["warn", "error"],
-  });
+const isNode =
+  typeof process !== "undefined" &&
+  process.versions != null &&
+  process.versions.node != null &&
+  typeof window === "undefined";
 
-if (process.env.NODE_ENV !== "production") {
-  global.__prismaRawClient = rawPrisma;
+const g = typeof globalThis !== "undefined" ? (globalThis as any) : {};
+
+const rawPrisma: PrismaClient = isNode
+  ? g.__prismaRawClient ??
+    new PrismaClient({
+      log:
+        process.env.PRISMA_LOG_QUERIES === "true"
+          ? ["query", "warn", "error"]
+          : ["warn", "error"],
+    })
+  : (null as unknown as PrismaClient);
+
+if (isNode && process.env.NODE_ENV !== "production") {
+  g.__prismaRawClient = rawPrisma;
 }
 
-export const prisma = global.__prismaClient ?? createExtendedClient(rawPrisma);
+export const prisma = isNode
+  ? g.__prismaClient ?? createExtendedClient(rawPrisma)
+  : (null as unknown as ReturnType<typeof createExtendedClient>);
 
-if (process.env.NODE_ENV !== "production") {
-  global.__prismaClient = prisma;
+if (isNode && process.env.NODE_ENV !== "production") {
+  g.__prismaClient = prisma;
 }
 
 export async function disconnectDb(): Promise<void> {
-  await rawPrisma.$disconnect();
+  if (rawPrisma && typeof rawPrisma.$disconnect === "function") {
+    await rawPrisma.$disconnect();
+  }
 }
 
-export * from "@prisma/client";
+export { PrismaClient } from "@prisma/client";
+export type {
+  User,
+  SourceVideo,
+  GeneratedShort,
+  ClipCandidate,
+  ProcessingJob,
+  UploadJob,
+  YouTubeAccount,
+  SubtitleTrack,
+  Transcript,
+  TranscriptSegment,
+  Prisma,
+} from "@prisma/client";

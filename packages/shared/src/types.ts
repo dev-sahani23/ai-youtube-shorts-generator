@@ -24,6 +24,20 @@ export const zYouTubeAccountId = z.string().uuid().brand<"YouTubeAccountId">();
 export const zSubtitleTrackId = z.string().uuid().brand<"SubtitleTrackId">();
 
 // ==========================================
+// Branded Time Types
+// ==========================================
+export type Ms = number & { readonly __brand: "Ms" };
+
+export function toMs(n: number): Ms {
+  if (!Number.isFinite(n) || n < 0) {
+    throw new TypeError(`Invalid millisecond timestamp: ${n}. Must be finite and non-negative.`);
+  }
+  return Math.round(n) as Ms;
+}
+
+export const zMs = z.number().nonnegative().refine(Number.isFinite, "Must be finite").transform((n) => toMs(n));
+
+// ==========================================
 // Discriminated State Unions
 // ==========================================
 export type ProcessingState =
